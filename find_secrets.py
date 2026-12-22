@@ -24,6 +24,7 @@ import argparse
 import base64
 import datetime
 import hashlib
+import hmac
 import html
 import io
 import json
@@ -35,10 +36,12 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.error
+import urllib.request
 import zipfile
 from pathlib import Path
 
-SCRIPT_VERSION = "0.4.3"
+SCRIPT_VERSION = "0.4.5"
 
 AUTHOR = "Jordan Bonagura"
 ORG = "Secure Ideas - Professionally Evil"
@@ -93,6 +96,15 @@ OPTIONS
   -x <regex>  Skip files whose path matches this extended regex
               (e.g. -x 'VendorSDK|Frameworks/Realm')
   -a          Disable noise filters (scan third-party libs/SDKs too)
+  -V          Attempt live validation of found credentials (GitHub, Slack,
+              Stripe, Google API key, AWS access key) without asking first.
+              Makes real network calls to the issuing service using the
+              exact credential found - only use on in-scope, authorized
+              engagements. With neither -V nor --no-validate, and a
+              validatable credential was found, you are asked interactively
+              (skipped automatically when not running in a terminal).
+  --no-validate
+              Never attempt live validation and never ask about it.
   -h          Show this help
 
 EXAMPLES
@@ -101,6 +113,7 @@ EXAMPLES
   python3 find_secrets.py -H report.html app.apk
   python3 find_secrets.py -J report.json -S report.sarif -f high app-release.apk
   python3 find_secrets.py -a libnative.so
+  python3 find_secrets.py -H report.html -V app.apk
 
 REPORT SECTIONS
   0. Hits inside the app's own package (only if the package name is detected)
@@ -137,7 +150,15 @@ NOISE_REGEX = (
     r"Lcom/bumptech/glide|Lcom/airbnb/lottie|Lio/netty|Lio/grpc)/|"
     r"(^|[^a-zA-Z0-9_.])(kotlin|kotlinx|androidx|com\.google\.(android|firebase|gson|protobuf)|"
     r"okhttp3|okio|retrofit2|com\.squareup|io\.reactivex|com\.facebook|org\.chromium|"
-    r"com\.bumptech\.glide|com\.airbnb\.lottie|io\.netty|io\.grpc)\."
+    r"com\.bumptech\.glide|com\.airbnb\.lottie|io\.netty|io\.grpc)\.|"
+    # A React Native / Metro bundler internal error-serialization dump
+    # (Node's util.inspect "[Circular]"/"[Getter/Setter]" placeholders when
+    # stringifying an object graph, or Metro's own JSON-parse-error
+    # formatter) is debug noise, not app secret/endpoint data - it just
+    # happens to often mention the app's own module/bundle path (which is
+    # exactly section 0's trigger condition) and/or a secret-sounding
+    # keyword somewhere inside the dumped object graph.
+    r"\[Circular\]|\[Getter/Setter\]|UnexpectedJSONParseError|formatValueCalls"
 )
 
 MBEDTLS_NOISE = (
@@ -205,6 +226,12 @@ _JS_IDENTIFIER_CHAIN_RE = re.compile(r"^!?[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Z
 # the path check from eating real secrets that merely contain a slash.
 _PATH_LIKE_RE = re.compile(r"^[a-z0-9_.-]+(/[a-z0-9_.-]+)+$")
 _B2C_POLICY_RE = re.compile(r"^B2C_1A_", re.IGNORECASE)
+# A fourth false-positive shape: a function signature/call fragment where the
+# "value" after the colon is actually a string-interpolation placeholder, not
+# a literal - Dart/Kotlin `$deviceToken`/`${deviceToken}`, Swift/JS template
+# syntax, etc. (`unregisterTokenForUser(deviceToken: $deviceToken)`). A real
+# secret is never a bare "$" followed by nothing but an identifier.
+_INTERPOLATION_RE = re.compile(r"^\$\{?[A-Za-z_][A-Za-z0-9_]*\}?$")
 
 # NOTE: the bash version's ASSIGN_HASVAL and XML_HASVAL each had two adjacent,
 # heavily-overlapping starred character classes (e.g. [A-Za-z_.-]*...VALUE_CLASS*,
@@ -246,6 +273,8 @@ def assign_match(s: str) -> bool:
             continue  # looks like a URL/route or content-key path
         if _B2C_POLICY_RE.match(trimmed):
             continue  # Azure AD B2C policy name, not a credential
+        if _INTERPOLATION_RE.match(trimmed):
+            continue  # string-interpolation placeholder ($var/${var}), not a literal
         return True
     return False
 
@@ -329,6 +358,14 @@ STRINGS_RE = re.compile(rb"[\x20-\x7e]{6,}")
 _SECOND_SCHEME_RE = re.compile(r"https?://", re.IGNORECASE)
 _BARE_HOST_RE = re.compile(r"^(https?)://([^/\s]+)$", re.IGNORECASE)
 _TLD_GLUED_RE = re.compile(r"\.(com|org|net|io|edu|gov|co|info|biz|app|dev)([A-Z].*)$")
+# Deliberately a narrower TLD list than _TLD_GLUED_RE above, and no "io"/"co"/
+# "app"/"dev"/"me": those are short enough to collide with the start of
+# ordinary English words ("coming", "application", "comfort", "community"),
+# which would misfire on a real path/fragment that merely contains one of
+# those words after a dot. "com"/"org"/"net"/etc. can still collide
+# ("mycompany.com"), which is exactly why this is only used as a count-based
+# signal below (a lone hit is too weak; two is not).
+_MIDSTRING_TLD_GLUED_RE = re.compile(r"\.(com|org|net|info|biz|edu|gov)(?=[A-Za-z])")
 
 
 def _detrim_fused_url(url: str) -> str:
@@ -347,6 +384,21 @@ def _detrim_fused_url(url: str) -> str:
         tm = _TLD_GLUED_RE.search(bm.group(2))
         if tm:
             url = f"{bm.group(1)}://{bm.group(2)[: tm.start(2)]}"
+            return url
+    # Case C: the same "known TLD glued directly to more letters, no
+    # separator" signal as Case B, but found deeper in the URL - after a
+    # path/fragment/query, not only in a bare host - e.g. a localized string
+    # table or unrelated identifier run on directly after a real URL with no
+    # byte between them in the binary. A real URL's own TLD is reliably
+    # followed by "/", "?", "#" or the end of the string, not a bare letter,
+    # so a SINGLE hit here is usually that real host (harmless lone false
+    # hit from a word like "mycompany.com" followed by "/..."). Requiring a
+    # SECOND, separate hit is what tells "this is fused with something else"
+    # apart from an ordinary word or domain, and is why only the first hit's
+    # end is used as the cut point once two are confirmed.
+    hits = list(_MIDSTRING_TLD_GLUED_RE.finditer(url))
+    if len(hits) >= 2:
+        url = url[: hits[0].end()]
     return url
 
 _compiled = {
@@ -823,6 +875,7 @@ class Scanner:
         self.host_count = 0
         self.invalid_count = 0
         self._build_findings_done = False
+        self.validity = {}  # {(cat, match): "live"/"revoked/invalid"/...}, filled by -V
 
     # -- extraction -----------------------------------------------------
 
@@ -928,6 +981,8 @@ class Scanner:
             seen = set()
             for origin, s in self.allstr:
                 if pkg_re.search(s) and _compiled["keywords"].search(s):
+                    if _compiled["noise"].search(s):
+                        continue
                     line = f"[{origin}] {s}"
                     if line not in seen:
                         seen.add(line)
@@ -1245,6 +1300,290 @@ class Scanner:
 
 
 # ---------------------------------------------------------------------------
+# Optional live credential validation (-V / --no-validate; off by default)
+# ---------------------------------------------------------------------------
+#
+# For a credential whose format is well-defined enough to call its issuing
+# service (GitHub, Slack, Stripe, Google, AWS), make ONE minimal, read-only
+# API call per unique credential to tell "still live" apart from "already
+# revoked/rotated" - the single biggest thing that turns a long list of
+# maybe-secrets into a short, prioritized action list on a real engagement.
+# This never runs on its own: it makes real network calls to third-party
+# services using the exact credential found, which can count against that
+# account's own quotas and show up in its own audit/access logs, so it only
+# belongs in-scope, authorized testing. See run_validation_interactive()
+# for the opt-in gate in front of it.
+
+VALIDATABLE_CATEGORIES = {
+    "GitHub token",
+    "Slack token",
+    "Stripe live secret key",
+    "Stripe test key",
+    "Google API key",
+    "AWS access key ID",
+}
+
+_VALUE_EXTRACT_RE = {
+    "GitHub token": re.compile(r"(ghp_[A-Za-z0-9]+|github_pat_[A-Za-z0-9_]+)"),
+    "Slack token": re.compile(r"(xox[baprs]-[0-9A-Za-z-]+)"),
+    "Stripe live secret key": re.compile(r"(sk_live_[A-Za-z0-9]+)"),
+    "Stripe test key": re.compile(r"(sk_test_[A-Za-z0-9]+)"),
+    "Google API key": re.compile(r"(AIza[0-9A-Za-z_\-]{35})"),
+    "AWS access key ID": re.compile(r"((?:AKIA|ASIA)[0-9A-Z]{16})"),
+}
+
+_AWS_SECRET_CANDIDATE_RE = re.compile(r"[A-Za-z0-9/+=]{40}")
+_AWS_SECRET_HINT_RE = re.compile(r"secret", re.IGNORECASE)
+
+
+def extract_secret_value(cat: str, match_text: str):
+    """Pulls the bare credential out of a classified match line, which also
+    carries surrounding context such as a variable name or file path."""
+    rx = _VALUE_EXTRACT_RE.get(cat)
+    if not rx:
+        return None
+    m = rx.search(match_text)
+    return m.group(1) if m else None
+
+
+def find_aws_secret_near(scanner, access_key: str, origin: str, window: int = 40):
+    """AWS validation needs BOTH the access key ID and its paired secret
+    access key, but only the access key ID has a fixed, matchable shape
+    (AKIA/ASIA + 16 chars) - the secret is just a 40-char base64-ish blob
+    indistinguishable from dozens of other strings on its own. Best-effort
+    fix: look a few dozen strings either side of the access key, in the same
+    origin file, for a candidate that both has the right shape AND sits near
+    the word "secret" (as in `aws_secret_access_key = "..."`)."""
+    idxs = [i for i, (o, s) in enumerate(scanner.allstr) if o == origin and access_key in s]
+    for i in idxs:
+        lo, hi = max(0, i - window), min(len(scanner.allstr), i + window)
+        for j in range(lo, hi):
+            o2, s2 = scanner.allstr[j]
+            if o2 != origin or access_key in s2:
+                continue
+            if _AWS_SECRET_HINT_RE.search(s2):
+                m = _AWS_SECRET_CANDIDATE_RE.search(s2)
+                if m:
+                    return m.group(0)
+    return None
+
+
+def _http_check(url: str, headers=None, timeout=6):
+    """Minimal stdlib GET. Returns (status_code_or_None, body_bytes_or_None);
+    None status means the request itself failed (DNS, TLS, timeout, no
+    egress from a locked-down tester box, proxy block, etc.)."""
+    req = urllib.request.Request(url, headers=headers or {}, method="GET")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.status, resp.read(2000)
+    except urllib.error.HTTPError as e:
+        try:
+            body = e.read(2000)
+        except Exception:  # pylint: disable=broad-exception-caught
+            # Reading an HTTPError's body is best-effort only; a handful of
+            # providers return a non-seekable or already-closed stream here.
+            body = None
+        return e.code, body
+    except Exception:  # pylint: disable=broad-exception-caught
+        # Any failure here just means "couldn't check" - never "the
+        # credential is invalid" - so report it as such, don't crash.
+        return None, None
+
+
+def validate_github_token(token: str) -> str:
+    status, _body = _http_check(
+        "https://api.github.com/user",
+        headers={"Authorization": f"token {token}", "User-Agent": "find_secrets"},
+    )
+    if status is None:
+        return "unknown (network error)"
+    if status == 200:
+        return "live"
+    if status == 401:
+        return "revoked/invalid"
+    return f"unknown (HTTP {status})"
+
+
+def validate_slack_token(token: str) -> str:
+    status, body = _http_check(
+        "https://slack.com/api/auth.test",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    if status is None:
+        return "unknown (network error)"
+    if status == 200 and body and b'"ok":true' in body.replace(b" ", b""):
+        return "live"
+    if status == 200:
+        return "revoked/invalid"
+    return f"unknown (HTTP {status})"
+
+
+def validate_stripe_key(token: str) -> str:
+    basic = base64.b64encode(f"{token}:".encode("utf-8")).decode("ascii")
+    status, _body = _http_check(
+        "https://api.stripe.com/v1/balance",
+        headers={"Authorization": f"Basic {basic}"},
+    )
+    if status is None:
+        return "unknown (network error)"
+    if status == 200:
+        return "live"
+    if status == 401:
+        return "revoked/invalid"
+    return f"unknown (HTTP {status})"
+
+
+def validate_google_key(key: str) -> str:
+    # The Discovery API is free, read-only, and accepts almost any valid
+    # Google API key regardless of which other APIs it's meant for - the
+    # one exception is a key explicitly API-restricted away from it, which
+    # reads as "revoked/invalid" here even though it may still work for
+    # whatever API it actually is restricted to.
+    status, _body = _http_check(
+        f"https://www.googleapis.com/discovery/v1/apis/discovery/v1/rest?key={key}"
+    )
+    if status is None:
+        return "unknown (network error)"
+    if status == 200:
+        return "live"
+    if status in (400, 403):
+        return "revoked/invalid (or restricted away from this check)"
+    return f"unknown (HTTP {status})"
+
+
+def _aws_sign(key: bytes, msg: str) -> bytes:
+    return hmac.new(key, msg.encode("utf-8"), hashlib.sha256).digest()
+
+
+def _aws_signing_key(secret_key: str, date_stamp: str, region: str, service: str) -> bytes:
+    k_date = _aws_sign(("AWS4" + secret_key).encode("utf-8"), date_stamp)
+    k_region = _aws_sign(k_date, region)
+    k_service = _aws_sign(k_region, service)
+    return _aws_sign(k_service, "aws4_request")
+
+
+def validate_aws_keypair(access_key: str, secret_key: str) -> str:
+    """Signs a bare sts:GetCallerIdentity by hand with SigV4 (stdlib hmac/
+    hashlib only, no boto3) - the standard "is this AWS key pair still live"
+    check: it needs no IAM permission beyond authenticating, and it doesn't
+    touch or enumerate any account resource."""
+    region, service = "us-east-1", "sts"
+    host = f"{service}.amazonaws.com"
+    amz_date = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    date_stamp = amz_date[:8]
+    canonical_querystring = "Action=GetCallerIdentity&Version=2011-06-15"
+    canonical_headers = f"host:{host}\nx-amz-date:{amz_date}\n"
+    signed_headers = "host;x-amz-date"
+    payload_hash = hashlib.sha256(b"").hexdigest()
+    canonical_request = "\n".join(
+        ["GET", "/", canonical_querystring, canonical_headers, signed_headers, payload_hash]
+    )
+    credential_scope = f"{date_stamp}/{region}/{service}/aws4_request"
+    string_to_sign = "\n".join([
+        "AWS4-HMAC-SHA256", amz_date, credential_scope,
+        hashlib.sha256(canonical_request.encode("utf-8")).hexdigest(),
+    ])
+    signing_key = _aws_signing_key(secret_key, date_stamp, region, service)
+    signature = hmac.new(signing_key, string_to_sign.encode("utf-8"), hashlib.sha256).hexdigest()
+    auth_header = (
+        f"AWS4-HMAC-SHA256 Credential={access_key}/{credential_scope}, "
+        f"SignedHeaders={signed_headers}, Signature={signature}"
+    )
+    status, _body = _http_check(
+        f"https://{host}/?{canonical_querystring}",
+        headers={"x-amz-date": amz_date, "Authorization": auth_header},
+    )
+    if status is None:
+        return "unknown (network error)"
+    if status == 200:
+        return "live"
+    if status == 403:
+        return "revoked/invalid (or explicitly denied)"
+    return f"unknown (HTTP {status})"
+
+
+def run_validation(scanner) -> dict:
+    """Validates every unique credential in a validatable category and
+    returns a {(category, match_text): result} lookup consumed by the HTML/
+    JSON/SARIF writers. Never raises - one provider erroring or timing out
+    only affects that single row's result."""
+    scanner.build_findings()
+    validity = {}
+    for _rank, _sev, cat, origins, match in scanner.findings:
+        if cat not in VALIDATABLE_CATEGORIES:
+            continue
+        token = extract_secret_value(cat, match)
+        if not token:
+            validity[(cat, match)] = "unknown (could not extract token)"
+            continue
+        if cat == "GitHub token":
+            validity[(cat, match)] = validate_github_token(token)
+        elif cat == "Slack token":
+            validity[(cat, match)] = validate_slack_token(token)
+        elif cat in ("Stripe live secret key", "Stripe test key"):
+            validity[(cat, match)] = validate_stripe_key(token)
+        elif cat == "Google API key":
+            validity[(cat, match)] = validate_google_key(token)
+        elif cat == "AWS access key ID":
+            origin = origins.split(UNIT_SEP)[0] if origins else ""
+            secret = find_aws_secret_near(scanner, token, origin)
+            validity[(cat, match)] = (
+                validate_aws_keypair(token, secret) if secret
+                else "unknown (no paired secret key found nearby)"
+            )
+    return validity
+
+
+VALIDATION_WARNING = """
+=====================================================================
+ LIVE CREDENTIAL VALIDATION
+=====================================================================
+ {count} potentially live credential(s) were found that support online
+ validation: {cats}.
+
+ Validating means making real authenticated API calls to the issuing
+ service (GitHub, Slack, Stripe, Google and/or AWS) using these exact
+ credentials. This can:
+   - count against that account's own rate limits/quotas
+   - appear in the target's own audit/access logs
+   - only be done against systems/accounts you are AUTHORIZED to test
+
+ Do NOT validate secrets found outside your engagement's scope.
+=====================================================================
+"""
+
+
+def run_validation_interactive(scanner, force_yes: bool, force_no: bool) -> dict:
+    """The opt-in gate in front of run_validation(). Never runs without an
+    explicit yes: force_no always wins, force_yes skips the prompt, and
+    everything else asks - unless stdin isn't a terminal (CI/pipe/redirect),
+    in which case it silently skips rather than hanging on input()."""
+    scanner.build_findings()
+    present = sorted({
+        cat for _r, _s, cat, _o, _m in scanner.findings if cat in VALIDATABLE_CATEGORIES
+    })
+    if not present or force_no:
+        return {}
+    if not force_yes:
+        if not sys.stdin.isatty():
+            print(
+                "[i] Skipping live credential validation (non-interactive session; "
+                "pass -V to force it on, or --no-validate to silence this message).",
+                file=sys.stderr,
+            )
+            return {}
+        print(VALIDATION_WARNING.format(count=len(present), cats=", ".join(present)), file=sys.stderr)
+        try:
+            answer = input("Attempt live validation now? [y/N]: ").strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            answer = "n"
+        if answer not in ("y", "yes"):
+            return {}
+    print("[*] Validating credentials live (one request per unique credential)...", file=sys.stderr)
+    return run_validation(scanner)
+
+
+# ---------------------------------------------------------------------------
 # Text report
 # ---------------------------------------------------------------------------
 
@@ -1311,6 +1650,7 @@ def render_json(scanner: Scanner, path: str):
                     risk_note_for(cat, split_risk(m)[1])
                     for m in (matches.split(UNIT_SEP) if matches else [])
                 ]),
+                "validity": scanner.validity.get((cat, matches), ""),
             }
             for _rank, sev, cat, origins, matches in scanner.findings
         ],
@@ -1355,12 +1695,16 @@ def render_sarif(scanner: Scanner, path: str):
         else:
             locations = [{"physicalLocation": {"artifactLocation": {"uri": scanner.input}}}]
         message = "; ".join(matches.split(UNIT_SEP)) if matches else ""
-        results.append({
+        result = {
             "ruleId": rule_id,
             "level": level,
             "message": {"text": message},
             "locations": locations,
-        })
+        }
+        validity_val = scanner.validity.get((cat, matches))
+        if validity_val:
+            result["properties"] = {"validity": validity_val}
+        results.append(result)
 
     doc = {
         "$schema": "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/master/Schemata/sarif-schema-2.1.0.json",
@@ -1648,6 +1992,23 @@ HTML_STYLE = """
   .td-mono { font-family:'Share Tech Mono',monospace; color:var(--text-dim); font-size:11px; word-break:break-all; max-width:240px; }
   .td-match { font-family:'Share Tech Mono',monospace; font-size:11px; word-break:break-all; color:var(--text); }
   tr.hidden, details.hidden { display:none; }
+
+  /* Fixed column widths for the merged findings table: without this, one
+     cell with a very long unbroken string (e.g. a fused/no-space URL from a
+     minified-JS false-positive) forces the whole table wider, squeezing
+     every other column down to a sliver - at which point normal prose in
+     Risk/Validity, which word-break:break-all will still try to fit, ends
+     up wrapped one or two characters per line instead of at word
+     boundaries. table-layout:fixed plus explicit percentages keep every
+     column's width stable regardless of any single cell's content length;
+     overly long content then wraps/scrolls within its own column instead. */
+  #findings { table-layout: fixed; }
+  #findings th:nth-child(1), #findings td:nth-child(1) { width:7%; }
+  #findings th:nth-child(2), #findings td:nth-child(2) { width:13%; }
+  #findings th:nth-child(3), #findings td:nth-child(3) { width:15%; }
+  #findings th:nth-child(4), #findings td:nth-child(4) { width:33%; }
+  #findings th:nth-child(5), #findings td:nth-child(5) { width:24%; }
+  #findings th:nth-child(6), #findings td:nth-child(6) { width:8%; }
   .empty { padding:18px 48px; color:var(--text-dim); font-style:italic; }
 
   .sev { display:inline-block; padding:2px 9px; border-radius:3px; font-size:9px; font-weight:700; letter-spacing:.12em; text-transform:uppercase; white-space:nowrap; }
@@ -1655,6 +2016,11 @@ HTML_STYLE = """
   .sev-high { background:rgba(211,32,39,.22); color:#f07070; border:1px solid rgba(211,32,39,.45); }
   .sev-medium { background:rgba(224,123,0,.18); color:var(--orange); border:1px solid rgba(224,123,0,.4); }
   .sev-low { background:rgba(61,96,112,.35); color:var(--text-dim); }
+
+  .validity { display:inline-block; padding:2px 9px; border-radius:3px; font-size:9px; font-weight:700; letter-spacing:.08em; text-transform:uppercase; white-space:nowrap; }
+  .validity-live { background:var(--red); color:#fff; }
+  .validity-revoked { background:rgba(61,96,112,.35); color:var(--text-dim); }
+  .validity-unknown { background:rgba(224,123,0,.18); color:var(--orange); border:1px solid rgba(224,123,0,.4); }
 
   .hosts { padding:12px 48px 48px; }
   details.group { margin:8px 48px; background:var(--surface); border:1px solid var(--border); border-radius:var(--radius); }
@@ -1832,15 +2198,19 @@ def render_html(scanner: Scanner, path: str):
             '  <input id="search" type="text" placeholder="Search all findings…" oninput="setQuery(this.value)"/>\n'
             "</div>\n"
             '<div class="table-wrap">\n  <table id="findings">\n'
-            "    <thead><tr><th>Severity</th><th>Category</th><th>Origin file</th><th>Match</th><th>Risk</th></tr></thead>\n    <tbody>\n"
+            "    <thead><tr><th>Severity</th><th>Category</th><th>Origin file</th><th>Match</th>"
+            "<th>Risk</th><th>Validity</th></tr></thead>\n    <tbody>\n"
         )
         for _rank, sev, cat, origins, matches in scanner.findings:
             hot = " row-hot" if sev in ("critical", "high") else ""
             match_html, risk_html = render_matches_with_risk(cat, matches, 25)
+            validity_val = scanner.validity.get((cat, matches), "")
+            validity_html = f'<span class="validity validity-{slugify(validity_val.split(" ")[0])}">{esc(validity_val)}</span>' if validity_val else ""
             out.write(
                 f'<tr class="frow{hot}" data-sev="{sev}"><td><span class="sev sev-{sev}">{sev.upper()}</span></td>'
                 f"<td>{esc(cat)}</td><td class=\"td-mono\">{render_matches(origins, 3)}</td>"
-                f'<td class="td-match">{match_html}</td><td class="td-match">{risk_html}</td></tr>\n'
+                f'<td class="td-match">{match_html}</td><td class="td-match">{risk_html}</td>'
+                f'<td class="td-match">{validity_html}</td></tr>\n'
             )
         out.write("    </tbody></table></div>\n")
         out.write(
@@ -1959,6 +2329,8 @@ def parse_args(argv):
     parser.add_argument("-x", dest="user_exclude", default="")
     parser.add_argument("-a", dest="all_", action="store_true")
     parser.add_argument("-f", dest="fail_threshold", default="")
+    parser.add_argument("-V", dest="validate", action="store_true")
+    parser.add_argument("--no-validate", dest="no_validate", action="store_true")
     parser.add_argument("-h", dest="help", action="store_true")
     parser.add_argument("input", nargs="?", default="")
     try:
@@ -2021,6 +2393,9 @@ def main(argv=None):
             scanner.build_urls()
         if want_urls_file:
             scanner.write_urls_file(args.urls_out)
+
+        scanner.validity = run_validation_interactive(scanner, args.validate, args.no_validate)
+
         if want_text_report:
             write_text_report(scanner, args.output)
 
@@ -2066,4 +2441,3 @@ def main(argv=None):
 
 if __name__ == "__main__":
     sys.exit(main())
-    

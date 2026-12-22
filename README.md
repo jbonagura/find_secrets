@@ -1,7 +1,7 @@
 # find_secrets
 
 **Hardcoded Secrets & Endpoint Scanner for Mobile Apps**
-Author: [Jordan Bonagura](https://www.linkedin.com/in/jordan-bonagura) | [Secure Ideas - Professionally Evil](https://www.secureideas.com) | Version: 0.4.3
+Author: [Jordan Bonagura](https://www.linkedin.com/in/jordan-bonagura) | [Secure Ideas - Professionally Evil](https://www.secureideas.com) | Version: 0.4.5
 
 Fast, low-noise triage of hardcoded secrets, tokens and endpoints in **APK**, **IPA** and native binaries.
 
@@ -85,6 +85,8 @@ python3 find_secrets.py [options] <file.apk | file.ipa | binary>
 | `-f <level>` | Exit non-zero (`2`) if a finding at or above this severity exists: `critical`\|`high`\|`medium`\|`low`\|`any`. Without `-f`, the exit code is always `0`, even when findings are found (unchanged from before) |
 | `-x <regex>` | Skip files whose path matches this extended regex, e.g. `-x 'VendorSDK\|Frameworks/Realm'` |
 | `-a` | Disable the noise filters and scan third-party libs and SDKs too |
+| `-V` | Attempt live validation of found credentials without asking first (see [Live credential validation](#live-credential-validation) below) |
+| `--no-validate` | Never attempt live validation and never ask about it |
 | `-h` | Show help |
 
 Examples:
@@ -97,7 +99,20 @@ python3 find_secrets.py -J report.json -S report.sarif app.apk
 python3 find_secrets.py -f high app-release.apk   # exit 2 if a high/critical finding exists
 python3 find_secrets.py -x 'VendorSDK|Frameworks/Realm' -H report.html app.ipa
 python3 find_secrets.py -a libnative.so
+python3 find_secrets.py -H report.html -V app.apk   # also attempt live credential validation
 ```
+
+## Live credential validation
+
+For a credential whose format is well-defined enough to call its issuing service - a GitHub token, a Slack token, a Stripe secret key, a Google API key, or an AWS access key paired with a secret key found nearby in the same file - `find_secrets.py` can make **one minimal, read-only API call per unique credential** to tell "still live" apart from "already revoked/rotated". That's usually the single biggest thing separating an actionable finding from a dead one.
+
+This is **never automatic**. It makes real network calls to the issuing service (GitHub, Slack, Stripe, Google, and/or AWS) using the exact credential found, which can count against that account's own rate limits/quotas and show up in its own audit/access logs. Only run it against systems or accounts you are authorized to test.
+
+- With neither `-V` nor `--no-validate`, and at least one validatable credential was found, you're asked interactively, with a short risk/authorization notice, before anything is checked. This is automatically skipped (no prompt, no network calls) when stdin isn't a terminal - a CI run or a piped/redirected invocation never blocks waiting for an answer.
+- `-V` skips the prompt and validates immediately.
+- `--no-validate` skips validation entirely and never asks.
+
+Results land as a `Validity` column in the HTML report's "All Findings" table and a `validity` field per finding in the JSON/SARIF reports - `live`, `revoked/invalid`, or `unknown (...)` with a short reason (network error, HTTP status, or - for AWS - no paired secret key found nearby in the same file, since only the access key ID has a fixed, matchable shape). The plain-text report and the HTML report's "By Group" tab do not carry this column.
 
 ## Input handling
 
@@ -198,6 +213,8 @@ This fails the build (exit code `2`) only when a `high` or `critical` finding ex
 
 Since v0.3.0 is pure standard-library Python, CI needs nothing beyond a `python3` interpreter on the runner - no `apt install unzip binutils` step, no extra `pip install`.
 
+Live credential validation (`-V`, see [Live credential validation](#live-credential-validation)) already auto-skips with no prompt when stdin isn't a terminal, so a CI run is safe by default even without `--no-validate`; pass `--no-validate` explicitly if you'd rather silence its one-line skip notice too.
+
 For GitHub Actions / GitHub Code Scanning, the SARIF output (`-S`) uploads directly:
 
 ```yaml
@@ -239,6 +256,10 @@ report*.txt
 
 ## Changelog
 
+- **0.4.5** - Three false-positive/noise fixes found during a real scan: (1) section 0 ("hits inside the app's own package") now runs the same noise filter as sections 1/2 - it previously had none, so a React Native/Metro internal error-serialization dump (`[Circular]`/`[Getter/Setter]`/`UnexpectedJSONParseError`/`formatValueCalls`) that happened to mention the app's own package name and a secret-sounding keyword was shown whole as a finding; (2) `assign_match()` no longer flags a string-interpolation placeholder (`$deviceToken`, `${deviceToken}`) as a secret-like value - a real secret is never a bare `$` followed by only an identifier; (3) `_detrim_fused_url()` gained a third case: when a recognized TLD (`.com`/`.org`/`.net`/`.info`/`.biz`/`.edu`/`.gov`) is glued directly to more letters with no separator at two or more points in the same URL (not just at a bare host, as the existing case already caught), it's cut at the first such point - a single such hit is left alone (too weak a signal on its own; it's how an ordinary word like "mycompany.com" can look), since a real URL's own TLD is reliably followed by `/`, `?`, `#` or the string's end, never a bare letter.
+- **0.4.4** - Added opt-in live credential validation (`-V` / `--no-validate`): for GitHub, Slack, Stripe, Google API key and AWS access key findings, makes one minimal read-only API call per unique credential to tell "still live" from "already revoked/rotated", shown as a new Validity column/field in the HTML/JSON/SARIF reports. Off by default; asks interactively (with a risk/authorization notice) unless running non-interactively, where it silently skips.
+- **0.4.3** - Added the missing Risk-column note for the "Keyword inside app package" category (section 0), closing the one category that had been left out of the 0.4.0 Risk-column rollout.
+- **0.4.2** - Pylint cleanliness pass (now 10.00/10 with the included `.pylintrc`): removed unused variables and a dead code block, simplified two redundant parenthesized conditions, switched a dict-lookup loop to `.items()`, and documented the two intentionally-broad `except Exception` blocks.
 - **0.4.1** - Deduped the generic Risk-column note across a collapsed finding's repeated matches (shown once instead of once per line).
 - **0.4.0** - Added the Risk column: match-specific notes where one already existed (JWT, private key, Firebase key), plus new `CATEGORY_RISK_NOTES` generic fallbacks for every other category (AWS/GitHub/Slack/Stripe tokens, credentials-in-URL, internal/private address, non-production host, cleartext HTTP endpoint, generic secret-like assignment, generic token pattern), in both the HTML report and the JSON `risk_notes` field.
 - **0.3.10** - Added false-positive filters for minified-JS "Secret-like assignment" noise: bare property-access chains, lowercase path/route-like strings, Azure AD B2C policy names, and comment lines.
