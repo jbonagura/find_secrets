@@ -41,7 +41,7 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-SCRIPT_VERSION = "0.4.5"
+SCRIPT_VERSION = "0.4.6"
 
 AUTHOR = "Jordan Bonagura"
 ORG = "Secure Ideas - Professionally Evil"
@@ -2017,7 +2017,7 @@ HTML_STYLE = """
   .sev-medium { background:rgba(224,123,0,.18); color:var(--orange); border:1px solid rgba(224,123,0,.4); }
   .sev-low { background:rgba(61,96,112,.35); color:var(--text-dim); }
 
-  .validity { display:inline-block; padding:2px 9px; border-radius:3px; font-size:9px; font-weight:700; letter-spacing:.08em; text-transform:uppercase; white-space:nowrap; }
+  .validity { display:inline-block; padding:2px 9px; border-radius:3px; font-size:9px; font-weight:700; letter-spacing:.08em; text-transform:uppercase; white-space:normal; word-break:break-word; }
   .validity-live { background:var(--red); color:#fff; }
   .validity-revoked { background:rgba(61,96,112,.35); color:var(--text-dim); }
   .validity-unknown { background:rgba(224,123,0,.18); color:var(--orange); border:1px solid rgba(224,123,0,.4); }
