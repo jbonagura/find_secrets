@@ -1,7 +1,7 @@
 # find_secrets
 
 **Hardcoded Secrets & Endpoint Scanner for Mobile Apps**
-Author: [Jordan Bonagura](https://www.linkedin.com/in/jordan-bonagura) | [Secure Ideas - Professionally Evil](https://www.secureideas.com) | Version: 0.4.1
+Author: [Jordan Bonagura](https://www.linkedin.com/in/jordan-bonagura) | [Secure Ideas - Professionally Evil](https://www.secureideas.com) | Version: 0.4.3
 
 Fast, low-noise triage of hardcoded secrets, tokens and endpoints in **APK**, **IPA** and native binaries.
 
