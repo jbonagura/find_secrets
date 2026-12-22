@@ -2,9 +2,17 @@
 secrets_findings.txt
 urls_found.txt
 report*.txt
+report*.json
+report*.sarif
 *.html
 !sample_report.html
 
 # Apps and extracted files
 *.apk
 *.ipa
+
+# Python environment / cache
+.venv/
+venv/
+__pycache__/
+*.pyc
