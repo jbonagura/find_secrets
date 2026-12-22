@@ -1,0 +1,35 @@
+[MAIN]
+# find_secrets.py is deliberately a single, self-contained stdlib-only
+# script (see README "Requirements"): no pip install, no package layout,
+# so it can run on a locked-down client box or WSL with nothing but
+# `python3`. Splitting it into a package purely to satisfy structural
+# line/complexity metrics would work against that goal, so those metrics
+# are disabled below rather than chased mechanically.
+
+[MESSAGES CONTROL]
+disable=
+    # Every real finding category and output format is documented in the
+    # README and in a comment directly above the function that implements
+    # it; a one-line docstring restating the name would be noise, not
+    # documentation, for a single-file CLI script this size.
+    missing-function-docstring,
+    missing-class-docstring,
+    # A deliberately single-file tool (see note above) will always trip
+    # these size/complexity heuristics; splitting Scanner or the HTML/JSON
+    # renderers apart would add indirection without reducing real
+    # complexity, since each flagged function is one linear pass over one
+    # data shape.
+    too-many-lines,
+    too-many-locals,
+    too-many-branches,
+    too-many-statements,
+    too-many-return-statements,
+    too-many-instance-attributes,
+    # Many lines are long on purpose: an explanatory comment or an f-string
+    # building a single HTML/JSON line is clearer kept on one line than
+    # wrapped mid-expression. Real line-length problems are still worth
+    # fixing by hand; this just stops the linter from flagging every one.
+    line-too-long
+
+[FORMAT]
+max-line-length=200
