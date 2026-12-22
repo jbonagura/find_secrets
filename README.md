@@ -25,9 +25,9 @@ Fast, low-noise triage of hardcoded secrets, tokens and endpoints in **APK**, **
 
 ## HTML Report Preview
 
-![find_secrets HTML report preview](docs/report_preview.svg)
+![find_secrets HTML report preview](docs/report_preview.png)
 
-> Generated with `-H report.html` from a fictional app. The full interactive report is in [`sample_report.html`](sample_report.html).
+> Actual screenshots of `-H report.html` output, run against a fictional app (top: "All Findings" tab; bottom: "By Group" tab). The full interactive report is in [`sample_report.html`](sample_report.html).
 
 ## Why
 
