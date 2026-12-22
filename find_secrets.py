@@ -38,7 +38,7 @@ import time
 import zipfile
 from pathlib import Path
 
-SCRIPT_VERSION = "0.4.2"
+SCRIPT_VERSION = "0.4.3"
 
 AUTHOR = "Jordan Bonagura"
 ORG = "Secure Ideas - Professionally Evil"
@@ -1430,6 +1430,12 @@ _CAT_SUFFIX_RE = re.compile(r" x\d+$")
 # leaving the column empty, so every row in the report says *why* it matters
 # without the consultant having to write that out by hand each time.
 CATEGORY_RISK_NOTES = {
+    "Keyword inside app package": (
+        "A secret-related keyword shows up in a string that also references "
+        "the app's own package/namespace - same risk as a 'Secret-like "
+        "assignment' once you confirm there's an actual value attached, not "
+        "just a class/field name that happens to contain the word."
+    ),
     "Secret-like assignment": (
         "A secret-shaped value assigned to a sensitive-sounding key; if it's "
         "a real, active credential it grants whatever access that "
@@ -2060,3 +2066,4 @@ def main(argv=None):
 
 if __name__ == "__main__":
     sys.exit(main())
+    

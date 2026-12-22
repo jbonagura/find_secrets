@@ -1,0 +1,439 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>Hardcoded Secrets Report</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"/>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
+<link href="https://fonts.googleapis.com/css2?family=Lato:wght@300;400;700;900&family=Share+Tech+Mono&display=swap" rel="stylesheet"/>
+<style>
+  :root {
+    --bg:#031B26; --surface:#01161E; --surface2:#063348; --border:#0a4a63;
+    --teal:#004E63; --teal-lt:#006b87; --red:#D32027; --red-dk:#a81820;
+    --orange:#e07b00; --green:#00a878;
+    --text:#cdd9e0; --text-dim:#7a9aaa; --muted:#3d6070;
+    --hot:rgba(211,32,39,.08); --radius:5px;
+    color-scheme: dark;
+  }
+  *, *::before, *::after { box-sizing:border-box; margin:0; padding:0; }
+  body { background:var(--bg); color:var(--text); font-family:'Lato',system-ui,-apple-system,"Segoe UI",sans-serif; font-size:13px; line-height:1.6; min-height:100vh; }
+  a { color:var(--teal-lt); text-decoration:none; transition:color .15s; }
+  a:hover { color:#fff; text-decoration:underline; }
+  code, .mono { font-family:'Share Tech Mono',ui-monospace,Menlo,Consolas,monospace; }
+
+  .header { background:linear-gradient(160deg,#020f18 0%,var(--teal) 100%); border-bottom:3px solid var(--red); padding:36px 48px 28px; position:relative; overflow:hidden; }
+  .header::before { content:""; position:absolute; inset:0; background:repeating-linear-gradient(0deg,transparent,transparent 39px,rgba(0,78,99,.15) 40px),repeating-linear-gradient(90deg,transparent,transparent 39px,rgba(0,78,99,.15) 40px); pointer-events:none; }
+  .header::after { content:""; position:absolute; right:-60px; top:-60px; width:320px; height:320px; border-radius:50%; background:radial-gradient(circle,rgba(211,32,39,.18) 0%,transparent 70%); pointer-events:none; }
+  .header-inner { position:relative; z-index:1; }
+  .logo { font-size:11px; letter-spacing:.22em; text-transform:uppercase; color:rgba(255,255,255,.55); margin-bottom:8px; font-family:'Share Tech Mono',monospace; }
+  h1 { font-size:42px; font-weight:900; color:#fff; letter-spacing:-1px; line-height:1; text-transform:uppercase; }
+  h1 .red { color:var(--red); }
+  .subtitle { font-size:12px; color:rgba(255,255,255,.45); margin-top:8px; font-family:'Share Tech Mono',monospace; letter-spacing:.04em; }
+  .subtitle a { color:rgba(255,255,255,.65); border-bottom:1px solid rgba(255,255,255,.2); padding-bottom:1px; }
+  .subtitle a:hover { color:#fff; border-color:#fff; text-decoration:none; }
+
+  .alert { margin:0 48px 8px; border:1px solid var(--border); border-left:5px solid var(--muted); border-radius:var(--radius); background:var(--surface); padding:16px 20px; }
+  .alert-danger { border-left-color:var(--red); background:linear-gradient(90deg,rgba(211,32,39,.14),var(--surface) 55%); border-color:rgba(211,32,39,.5); }
+  .alert-warn   { border-left-color:var(--orange); background:linear-gradient(90deg,rgba(224,123,0,.12),var(--surface) 55%); }
+  .alert-ok     { border-left-color:var(--green); background:linear-gradient(90deg,rgba(0,168,120,.12),var(--surface) 55%); }
+  .alert-title { font-size:15px; font-weight:900; color:#fff; letter-spacing:.02em; text-transform:uppercase; }
+  .alert-sub { color:var(--text-dim); font-size:12px; margin-top:2px; }
+  .alert-list { list-style:none; margin-top:12px; }
+  .alert-item { padding:8px 0; border-top:1px solid rgba(10,74,99,.6); }
+  .alert-item strong { color:#fff; margin:0 8px 0 6px; }
+  .alert-origin { color:var(--text-dim); font-family:'Share Tech Mono',monospace; font-size:11px; }
+  .alert-match { font-family:'Share Tech Mono',monospace; font-size:11px; color:var(--text); margin-top:3px; word-break:break-all; }
+  .alert-risk { font-size:11px; color:var(--orange); margin-top:4px; }
+  .alert-more { margin-top:8px; color:var(--text-dim); font-size:12px; }
+
+  .stats { display:flex; gap:16px; padding:24px 48px; flex-wrap:wrap; }
+  .stat-card { background:var(--surface); border:1px solid var(--border); border-radius:var(--radius); padding:18px 24px; min-width:140px; flex:1; position:relative; overflow:hidden; }
+  .stat-card::before { content:""; position:absolute; top:0; left:0; right:0; height:3px; background:var(--border); }
+  .stat-card.teal::before { background:var(--teal-lt); }
+  .stat-card.danger::before { background:var(--red); }
+  .stat-card.warn::before { background:var(--orange); }
+  .stat-card.neutral::before { background:var(--muted); }
+  .stat-label { font-size:10px; text-transform:uppercase; letter-spacing:.18em; color:var(--text-dim); font-weight:700; }
+  .stat-value { font-size:46px; font-weight:900; color:#fff; line-height:1; margin-top:6px; letter-spacing:-2px; }
+  .stat-card.teal .stat-value { color:var(--teal-lt); }
+  .stat-card.danger .stat-value { color:var(--red); }
+  .stat-card.warn .stat-value { color:var(--orange); }
+
+  .sec-title { padding:8px 48px 10px; font-size:12px; font-weight:900; letter-spacing:.2em; text-transform:uppercase; color:var(--teal-lt); }
+
+  /* tabs: "All findings" vs "By group" */
+  .tabbar { display:flex; gap:8px; padding:20px 48px 0; border-bottom:2px solid var(--teal); }
+  .tab-btn { background:transparent; border:1px solid var(--border); border-bottom:none; color:var(--text-dim); padding:10px 22px; border-radius:6px 6px 0 0; font-size:12px; font-weight:700; letter-spacing:.1em; text-transform:uppercase; cursor:pointer; font-family:'Lato',sans-serif; position:relative; top:2px; transition:all .15s; }
+  .tab-btn:hover { color:#fff; }
+  .tab-btn.active { background:var(--teal); border-color:var(--teal-lt); color:#fff; top:0; padding-top:12px; }
+  .tab-btn.active::after { content:""; position:absolute; left:0; right:0; bottom:-2px; height:2px; background:var(--red); }
+  .tab-panel.hidden-tab { display:none; }
+  .sec-note { padding:0 48px 10px; color:var(--text-dim); font-size:12px; }
+  .toolbar { padding:0 48px 18px; display:flex; gap:10px; flex-wrap:wrap; align-items:center; border-bottom:1px solid var(--border); }
+  .filter-btn { background:var(--surface); border:1px solid var(--border); color:var(--text-dim); padding:6px 16px; border-radius:20px; cursor:pointer; font-size:11px; font-family:'Lato',sans-serif; font-weight:700; letter-spacing:.06em; text-transform:uppercase; transition:all .15s; }
+  .filter-btn:hover { border-color:var(--teal-lt); color:#fff; }
+  .filter-btn.active { background:var(--teal); border-color:var(--teal-lt); color:#fff; }
+  .filter-btn.active-danger { background:var(--red-dk); border-color:var(--red); color:#fff; }
+  #search { margin-left:auto; background:var(--surface); border:1px solid var(--border); color:var(--text); padding:7px 14px; border-radius:var(--radius); font-size:12px; font-family:'Lato',sans-serif; width:260px; outline:none; transition:border .15s; }
+  #search:focus { border-color:var(--teal-lt); }
+  #search::placeholder { color:var(--muted); }
+
+  .table-wrap { padding:16px 48px 24px; overflow-x:auto; }
+  table { width:100%; border-collapse:collapse; font-size:12px; }
+  thead tr { background:var(--surface2); border-bottom:2px solid var(--teal); }
+  th { padding:11px 12px; text-align:left; font-size:10px; text-transform:uppercase; letter-spacing:.14em; color:var(--teal-lt); font-weight:700; white-space:nowrap; }
+  td { padding:10px 12px; border-bottom:1px solid rgba(10,74,99,.5); vertical-align:top; }
+  tr:hover td { background:rgba(0,78,99,.12); }
+  .row-hot td { background:var(--hot); }
+  .row-hot:hover td { background:rgba(211,32,39,.14); }
+  .td-mono { font-family:'Share Tech Mono',monospace; color:var(--text-dim); font-size:11px; word-break:break-all; max-width:240px; }
+  .td-match { font-family:'Share Tech Mono',monospace; font-size:11px; word-break:break-all; color:var(--text); }
+  tr.hidden, details.hidden { display:none; }
+  .empty { padding:18px 48px; color:var(--text-dim); font-style:italic; }
+
+  .sev { display:inline-block; padding:2px 9px; border-radius:3px; font-size:9px; font-weight:700; letter-spacing:.12em; text-transform:uppercase; white-space:nowrap; }
+  .sev-critical { background:var(--red); color:#fff; }
+  .sev-high { background:rgba(211,32,39,.22); color:#f07070; border:1px solid rgba(211,32,39,.45); }
+  .sev-medium { background:rgba(224,123,0,.18); color:var(--orange); border:1px solid rgba(224,123,0,.4); }
+  .sev-low { background:rgba(61,96,112,.35); color:var(--text-dim); }
+
+  .hosts { padding:12px 48px 48px; }
+  details.group { margin:8px 48px; background:var(--surface); border:1px solid var(--border); border-radius:var(--radius); }
+  details.group > summary { cursor:pointer; padding:12px 16px; display:flex; align-items:center; gap:12px; list-style:none; }
+  details.group > summary::-webkit-details-marker { display:none; }
+  .gtoggle { width:22px; height:22px; flex:none; display:inline-flex; align-items:center; justify-content:center; border:1px solid var(--border); border-radius:4px; background:var(--surface2); color:var(--teal-lt); font:700 15px/1 'Share Tech Mono',monospace; }
+  .gtoggle::before { content:"+"; }
+  details.group[open] > summary .gtoggle::before { content:"\2212"; }
+  details.group > summary:hover .gtoggle { border-color:var(--teal-lt); color:#fff; }
+  details.more { display:block; margin-top:4px; }
+  details.more > summary { cursor:pointer; display:inline-block; list-style:none; font-size:11px; font-weight:700; color:var(--teal-lt); border:1px solid var(--border); border-radius:999px; padding:1px 10px; }
+  details.more > summary::-webkit-details-marker { display:none; }
+  details.more > summary:hover { color:#fff; border-color:var(--teal-lt); }
+  details.more .m-open { display:none; }
+  details.more[open] .m-open { display:inline; }
+  details.more[open] .m-closed { display:none; }
+  details.more[open] > summary { margin-bottom:6px; }
+  details.more.more-block { margin-top:10px; }
+  .group-title { font-size:12px; font-weight:900; letter-spacing:.06em; text-transform:uppercase; color:var(--teal-lt); }
+  details.group .table-wrap { padding:0 16px 16px; }
+  details.group .sec-note, details.group .empty { padding-left:16px; padding-right:16px; }
+  .hosts-inner { padding:4px 16px 16px; }
+  .host-search { display:block; width:100%; max-width:320px; margin:0 0 8px; background:var(--bg); border:1px solid var(--border); color:var(--text); padding:7px 14px; border-radius:var(--radius); font-size:12px; font-family:'Lato',sans-serif; outline:none; }
+  .host-search:focus { border-color:var(--teal-lt); }
+  .host-search::placeholder { color:var(--muted); }
+  details.host { background:var(--surface); border:1px solid var(--border); border-radius:var(--radius); margin:6px 0; padding:8px 14px; }
+  details.host[open] { border-color:var(--teal-lt); }
+  details.host summary { cursor:pointer; display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+  details.host summary a { font-family:'Share Tech Mono',monospace; color:#fff; font-size:12px; }
+  .badge { font-size:10px; font-weight:700; padding:2px 9px; border-radius:999px; border:1px solid var(--border); background:var(--surface2); color:var(--text-dim); }
+  .url { margin:10px 0 0 4px; }
+  .url a { font-family:'Share Tech Mono',monospace; font-size:11px; word-break:break-all; }
+  .url ul { margin:4px 0 0; padding-left:22px; color:var(--text-dim); font-size:11px; font-family:'Share Tech Mono',monospace; }
+
+  .footer { text-align:center; padding:24px 48px; font-size:11px; color:var(--muted); letter-spacing:.04em; border-top:1px solid var(--border); }
+  .footer a { color:var(--text-dim); border-bottom:1px solid var(--muted); padding-bottom:1px; }
+  @media (max-width:700px) { .header,.stats,.alert,.table-wrap,.hosts,.toolbar,.sec-title,.sec-note,details.group { padding-left:18px; padding-right:18px; margin-left:0; margin-right:0; } .alert { margin:0 18px 8px; } h1 { font-size:30px; } #search { width:100%; margin-left:0; } }
+</style>
+</head>
+<body>
+
+<div class="header">
+  <div class="header-inner">
+    <div class="logo">&#9632; Secure Ideas · Professionally Evil</div>
+    <h1>Hardcoded <span class="red">Secrets</span> Scanner</h1>
+    <div class="subtitle">
+      Mobile Binary Secrets &amp; Endpoint Report &nbsp;&middot;&nbsp; v0.4.3
+      &nbsp;&middot;&nbsp;
+      <a href="https://www.linkedin.com/in/jordan-bonagura" target="_blank" rel="noopener noreferrer">Jordan Bonagura</a>
+      &nbsp;&middot;&nbsp;
+      <a href="https://www.secureideas.com" target="_blank" rel="noopener noreferrer">Secure Ideas - Professionally Evil</a>
+    </div>
+    <div class="subtitle">/tmp/sample_build/demoapp-release.apk &nbsp;&middot;&nbsp; 2026-12-21 19:55:28.495868</div>
+  </div>
+</div>
+<div class="stats">
+  <div class="stat-card danger"><div class="stat-label">Critical</div><div class="stat-value">3</div></div>
+  <div class="stat-card danger"><div class="stat-label">High</div><div class="stat-value">7</div></div>
+  <div class="stat-card warn"><div class="stat-label">Medium</div><div class="stat-value">6</div></div>
+  <div class="stat-card neutral"><div class="stat-label">Low</div><div class="stat-value">4</div></div>
+</div>
+<div class="alert alert-danger"><div class="alert-title">&#9888; Critical findings - needs attention</div>
+<div class="alert-sub">3 critical findings. High/medium/low findings are in All findings below.</div>
+<ul class="alert-list">
+<li class="alert-item"><span class="sev sev-critical">CRITICAL</span><strong>GitHub token</strong><div class="alert-origin">assets/www/main.js</div><div class="alert-match">var GH_TOKEN = &quot;ghp_d26fEeVVhDIq2AnHTmt9OBGhnuKoneNo41eo&quot;;</div><div class="alert-risk">A GitHub token can grant read/write access to private repositories, CI secrets, and package registries depending on its scopes; treat as compromised and revoke if confirmed.</div></li>
+<li class="alert-item"><span class="sev sev-critical">CRITICAL</span><strong>Possible real private key</strong><div class="alert-origin">res/raw/key_real.pem</div><div class="alert-match">-----BEGIN RSA PRIVATE KEY-----</div><div class="alert-risk">WARNING: long base64 body after marker - may be a real key, extract and validate with openssl</div></li>
+<li class="alert-item"><span class="sev sev-critical">CRITICAL</span><strong>Stripe live secret key</strong><div class="alert-origin">assets/www/main.js</div><div class="alert-match">var STRIPE_LIVE = &quot;sk_live_pIqK3yn9FfcgMXAdx9G81aSQHq&quot;;</div><div class="alert-risk">A live Stripe secret key grants full account access (charges, refunds, payouts, customer data) to whoever holds it; rotate immediately if confirmed.</div></li>
+</ul>
+</div>
+<div class="tabbar">
+  <button class="tab-btn active" id="tabbtn-all" onclick="showTab('all',this)">All Findings</button>
+  <button class="tab-btn" id="tabbtn-group" onclick="showTab('group',this)">By Group</button>
+</div>
+<div class="tab-panel" id="tab-all">
+<div class="sec-title">All findings (merged, worst first)</div>
+<div class="toolbar">
+  <button class="filter-btn active" onclick="setSev('all',this)">All</button>
+  <button class="filter-btn" onclick="setSev('critical',this)">Critical</button>
+  <button class="filter-btn" onclick="setSev('high',this)">High</button>
+  <button class="filter-btn" onclick="setSev('medium',this)">Medium</button>
+  <button class="filter-btn" onclick="setSev('low',this)">Low</button>
+  <input id="search" type="text" placeholder="Search all findings…" oninput="setQuery(this.value)"/>
+</div>
+<div class="table-wrap">
+  <table id="findings">
+    <thead><tr><th>Severity</th><th>Category</th><th>Origin file</th><th>Match</th><th>Risk</th></tr></thead>
+    <tbody>
+<tr class="frow row-hot" data-sev="critical"><td><span class="sev sev-critical">CRITICAL</span></td><td>GitHub token</td><td class="td-mono">assets/www/main.js</td><td class="td-match">var GH_TOKEN = &quot;ghp_d26fEeVVhDIq2AnHTmt9OBGhnuKoneNo41eo&quot;;</td><td class="td-match">A GitHub token can grant read/write access to private repositories, CI secrets, and package registries depending on its scopes; treat as compromised and revoke if confirmed.</td></tr>
+<tr class="frow row-hot" data-sev="critical"><td><span class="sev sev-critical">CRITICAL</span></td><td>Possible real private key</td><td class="td-mono">res/raw/key_real.pem</td><td class="td-match">-----BEGIN RSA PRIVATE KEY-----</td><td class="td-match">WARNING: long base64 body after marker - may be a real key, extract and validate with openssl</td></tr>
+<tr class="frow row-hot" data-sev="critical"><td><span class="sev sev-critical">CRITICAL</span></td><td>Stripe live secret key</td><td class="td-mono">assets/www/main.js</td><td class="td-match">var STRIPE_LIVE = &quot;sk_live_pIqK3yn9FfcgMXAdx9G81aSQHq&quot;;</td><td class="td-match">A live Stripe secret key grants full account access (charges, refunds, payouts, customer data) to whoever holds it; rotate immediately if confirmed.</td></tr>
+<tr class="frow row-hot" data-sev="high"><td><span class="sev sev-high">HIGH</span></td><td>AWS access key ID</td><td class="td-mono">assets/www/main.js</td><td class="td-match">var AWS_ACCESS_KEY_ID = &quot;AKIAIOSFODNN7EXAMPLE&quot;;</td><td class="td-match">An AWS access key can grant access to cloud resources (scope depends on the attached IAM policy) once paired with its secret key; confirm whether it&#x27;s active and what it&#x27;s scoped to.</td></tr>
+<tr class="frow row-hot" data-sev="high"><td><span class="sev sev-high">HIGH</span></td><td>Credentials embedded in URL</td><td class="td-mono">assets/www/main.js</td><td class="td-match">var loginUrl = &quot;<a href="https://demouser:demoPass1@api.example.com/v1/session" target="_blank" rel="noopener noreferrer">https://demouser:demoPass1@api.example.com/v1/session</a>&quot;;</td><td class="td-match">A username:password embedded directly in a URL is routinely logged by default - proxies, browser history, server access logs, and CDN/WAF logs all tend to capture full request URLs.</td></tr>
+<tr class="frow row-hot" data-sev="high"><td><span class="sev sev-high">HIGH</span></td><td>Google API key</td><td class="td-mono">assets/www/main.js</td><td class="td-match">var MAPS_KEY = &quot;AIzaNbrnTP3fAbnFbmOHnKYaXRvj7uff0LYTH8x&quot;; // hardcoded Maps SDK init, NOT from google-services.json</td><td class="td-match">A Google/Firebase API key used outside a standard platform config file may not have the usual bundle ID/package restrictions configured; confirm in Google Cloud Console whether it&#x27;s restricted, since an unrestricted key can be abused for billing/quota abuse.</td></tr>
+<tr class="frow row-hot" data-sev="high"><td><span class="sev sev-high">HIGH</span></td><td>JWT carrying a secret-like claim</td><td class="td-mono">assets/www/main.js</td><td class="td-match">var sessionJWT = &quot;eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJkZW1vLXVzZXItMDAwMSIsImFwaV9rZXkiOiJlbWJlZGRlZC1kZW1vLW1hcmtlciIsImlhdCI6MTcwMDAwMDAwMH0.FAKESIGNATUREpart2demo&quot;;</td><td class="td-match">JWT alg=HS256, claims: api_key,iat,sub, payload: {&quot;sub&quot;:&quot;demo-user-0001&quot;,&quot;api_key&quot;:&quot;embedded-demo-marker&quot;,&quot;iat&quot;:1700000000}</td></tr>
+<tr class="frow row-hot" data-sev="high"><td><span class="sev sev-high">HIGH</span></td><td>Secret-like assignment</td><td class="td-mono">assets/config.json</td><td class="td-match">  &quot;client_secret&quot;: &quot;Demo-Secret-1234567&quot;,</td><td class="td-match">A secret-shaped value assigned to a sensitive-sounding key; if it&#x27;s a real, active credential it grants whatever access that credential has without needing to compromise the backend - confirm by hand whether it is live.</td></tr>
+<tr class="frow row-hot" data-sev="high"><td><span class="sev sev-high">HIGH</span></td><td>Secret-like assignment</td><td class="td-mono">assets/config.json</td><td class="td-match">  &quot;password&quot;: &quot;SuperDemoPass!2024&quot;,</td><td class="td-match">A secret-shaped value assigned to a sensitive-sounding key; if it&#x27;s a real, active credential it grants whatever access that credential has without needing to compromise the backend - confirm by hand whether it is live.</td></tr>
+<tr class="frow row-hot" data-sev="high"><td><span class="sev sev-high">HIGH</span></td><td>Slack token</td><td class="td-mono">assets/www/main.js</td><td class="td-match">var SLACK_WEBHOOK_TOKEN = &quot;xoxb-IZM1JRcore-ogrNwwmq6O-LkTkx9NIQ0Wobtqn62tOy4Cq&quot;;</td><td class="td-match">A Slack token can read or post messages, or access workspace data, depending on its scopes; treat as compromised and revoke if confirmed.</td></tr>
+<tr class="frow" data-sev="medium"><td><span class="sev sev-medium">MEDIUM</span></td><td>Cleartext HTTP endpoint x7</td><td class="td-mono">assets/www/main.js</td><td class="td-match"><a href="http://10.0.2.2:3000/" target="_blank" rel="noopener noreferrer">http://10.0.2.2:3000/</a><br><a href="http://192.168.1.50:8080/debug" target="_blank" rel="noopener noreferrer">http://192.168.1.50:8080/debug</a><br><a href="http://qa.example.com/ping" target="_blank" rel="noopener noreferrer">http://qa.example.com/ping</a><br><a href="http://sandbox.example.com/ping" target="_blank" rel="noopener noreferrer">http://sandbox.example.com/ping</a><br><a href="http://staging.example.com/ping" target="_blank" rel="noopener noreferrer">http://staging.example.com/ping</a><br><a href="http://test.example.com/ping" target="_blank" rel="noopener noreferrer">http://test.example.com/ping</a><br><a href="http://uat.example.com/ping" target="_blank" rel="noopener noreferrer">http://uat.example.com/ping</a></td><td class="td-match">Traffic to this host is unencrypted; anything sent to or received from it (including session tokens or credentials) can be intercepted or modified in transit on an untrusted network (MITM).<br><br><br><br><br><br></td></tr>
+<tr class="frow" data-sev="medium"><td><span class="sev sev-medium">MEDIUM</span></td><td>Internal/private address x2</td><td class="td-mono">assets/www/main.js</td><td class="td-match"><a href="http://10.0.2.2:3000/" target="_blank" rel="noopener noreferrer">http://10.0.2.2:3000/</a><br><a href="http://192.168.1.50:8080/debug" target="_blank" rel="noopener noreferrer">http://192.168.1.50:8080/debug</a></td><td class="td-match">A hardcoded private/internal IP is usually a forgotten dev/debug endpoint; if the production app ever reaches it, it can expose an internal service or reveal internal network layout.<br></td></tr>
+<tr class="frow" data-sev="medium"><td><span class="sev sev-medium">MEDIUM</span></td><td>Non-production or internal-looking host x9</td><td class="td-mono">assets/www/main.js<br>assets/flutter_assets/sdk_urls.txt</td><td class="td-match"><a href="http://qa.example.com/ping" target="_blank" rel="noopener noreferrer">http://qa.example.com/ping</a><br><a href="http://sandbox.example.com/ping" target="_blank" rel="noopener noreferrer">http://sandbox.example.com/ping</a><br><a href="http://staging.example.com/ping" target="_blank" rel="noopener noreferrer">http://staging.example.com/ping</a><br><a href="http://test.example.com/ping" target="_blank" rel="noopener noreferrer">http://test.example.com/ping</a><br><a href="http://uat.example.com/ping" target="_blank" rel="noopener noreferrer">http://uat.example.com/ping</a><br><a href="https://dev.example-corp.com/s/iam-service" target="_blank" rel="noopener noreferrer">https://dev.example-corp.com/s/iam-service</a><br><a href="https://olympus.example-corp.com" target="_blank" rel="noopener noreferrer">https://olympus.example-corp.com</a><br><a href="https://support.example-corp.com/hc/en-us/sections/mobile-app" target="_blank" rel="noopener noreferrer">https://support.example-corp.com/hc/en-us/sections/mobile-app</a><br><a href="https://www.example-corp.com/legal/services-privacy-policy" target="_blank" rel="noopener noreferrer">https://www.example-corp.com/legal/services-privacy-policy</a></td><td class="td-match">Suggests a staging/dev/internal environment reachable from the production app; non-prod environments often have weaker controls, test data, or verbose debugging enabled, and the hostname itself reveals internal naming.<br><br><br><br><br><br><br><br></td></tr>
+<tr class="frow" data-sev="medium"><td><span class="sev sev-medium">MEDIUM</span></td><td>Private key marker (inconclusive)</td><td class="td-mono">res/raw/key_inconclusive.txt</td><td class="td-match">-----BEGIN EC PRIVATE KEY-----</td><td class="td-match">inconclusive, check manually: [res/raw/key_inconclusive.txt]</td></tr>
+<tr class="frow" data-sev="medium"><td><span class="sev sev-medium">MEDIUM</span></td><td>Secret-like assignment</td><td class="td-mono">assets/config.json</td><td class="td-match">  &quot;api_token&quot;: &quot;demoToken_987XYZ!&quot;,</td><td class="td-match">A secret-shaped value assigned to a sensitive-sounding key; if it&#x27;s a real, active credential it grants whatever access that credential has without needing to compromise the backend - confirm by hand whether it is live.</td></tr>
+<tr class="frow" data-sev="medium"><td><span class="sev sev-medium">MEDIUM</span></td><td>Stripe test key</td><td class="td-mono">assets/www/main.js</td><td class="td-match">var STRIPE_TEST = &quot;sk_test_NgAC72qFl41sNLjVHWGaub52Zt&quot;;</td><td class="td-match">A Stripe TEST key has no direct financial impact on its own, but its presence often means the matching live key exists somewhere else in the same codebase/CI.</td></tr>
+<tr class="frow" data-sev="low"><td><span class="sev sev-low">LOW</span></td><td>Google API key</td><td class="td-mono">assets/google-services.json</td><td class="td-match">          &quot;current_key&quot;: &quot;AIzaNbrnTP3fAbnFbmOHnKYaXRvj7uff0LYTH8x&quot;</td><td class="td-match">Firebase/Google client config key - not a secret by design (restricted by bundle ID/package name + API restrictions in Google Cloud Console, not by secrecy); confirm the restrictions are actually configured rather than treating this as a leaked credential</td></tr>
+<tr class="frow" data-sev="low"><td><span class="sev sev-low">LOW</span></td><td>Keyword inside app package</td><td class="td-mono">assets/www/main.js</td><td class="td-match">com.example.demoapp.BuildConfig.API_SECRET_PLACEHOLDER = true;</td><td class="td-match">A secret-related keyword shows up in a string that also references the app&#x27;s own package/namespace - same risk as a &#x27;Secret-like assignment&#x27; once you confirm there&#x27;s an actual value attached, not just a class/field name that happens to contain the word.</td></tr>
+<tr class="frow" data-sev="low"><td><span class="sev sev-low">LOW</span></td><td>Private key marker (TLS library constant)</td><td class="td-mono">res/raw/key_mbedtls.txt</td><td class="td-match">-----BEGIN PRIVATE KEY-----</td><td class="td-match">likely mbedTLS/PolarSSL constant, not a real key - confirm manually</td></tr>
+<tr class="frow" data-sev="low"><td><span class="sev sev-low">LOW</span></td><td>Signed JWS with certificate chain (not a credential)</td><td class="td-mono">assets/www/main.js</td><td class="td-match">var policyJWT = &quot;eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsIng1YyI6WyJNSUlEZW1vRmFrZUNlcnRDaGFpbkJhc2U2NFBsYWNlaG9sZGVyPT0iXX0.eyJpc3MiOiJkZW1vLXBvbGljeS1zZXJ2aWNlIiwidmVyIjoiMS4wIiwicG9sIjoiZGVmYXVsdCJ9.FAKESIGNATUREpart1demo&quot;;</td><td class="td-match">JWT alg=RS256, x5c certificate chain: signed JWS (policy/config), not a credential, claims: iss,pol,ver</td></tr>
+    </tbody></table></div>
+<div id="no-match" class="empty" style="display:none">No findings match this filter. Click <strong>All</strong> to see everything.</div>
+</div>
+<div class="tab-panel hidden-tab" id="tab-group">
+<div class="sec-title">Findings by group</div>
+<details class="group" id="g0"><summary><span class="gtoggle"></span><span class="group-title">0. Hits inside the app&#x27;s own package (com.example.demoapp)</span> <span class="badge">1</span></summary>
+<div class="table-wrap"><table><thead><tr><th>Severity</th><th>Origin file</th><th>Match</th></tr></thead><tbody>
+<tr class="frow" data-sev="low"><td><span class="sev sev-low">LOW</span></td><td class="td-mono">assets/www/main.js</td><td class="td-match">com.example.demoapp.BuildConfig.API_SECRET_PLACEHOLDER = true;</td></tr>
+</tbody></table></div>
+</details>
+<details class="group" id="g1"><summary><span class="gtoggle"></span><span class="group-title">1. Keyword + assignment + value (8+ chars)</span> <span class="badge">6</span></summary>
+<div class="table-wrap"><table><thead><tr><th>Severity</th><th>Origin file</th><th>Match</th></tr></thead><tbody>
+<tr class="frow row-hot" data-sev="high"><td><span class="sev sev-high">HIGH</span></td><td class="td-mono">assets/config.json</td><td class="td-match">  &quot;client_secret&quot;: &quot;Demo-Secret-1234567&quot;,</td></tr>
+<tr class="frow row-hot" data-sev="high"><td><span class="sev sev-high">HIGH</span></td><td class="td-mono">assets/config.json</td><td class="td-match">  &quot;password&quot;: &quot;SuperDemoPass!2024&quot;,</td></tr>
+<tr class="frow row-hot" data-sev="high"><td><span class="sev sev-high">HIGH</span></td><td class="td-mono">assets/www/main.js</td><td class="td-match">var AWS_ACCESS_KEY_ID = &quot;AKIAIOSFODNN7EXAMPLE&quot;;</td></tr>
+<tr class="frow" data-sev="medium"><td><span class="sev sev-medium">MEDIUM</span></td><td class="td-mono">assets/config.json</td><td class="td-match">  &quot;api_token&quot;: &quot;demoToken_987XYZ!&quot;,</td></tr>
+<tr class="frow" data-sev="medium"><td><span class="sev sev-medium">MEDIUM</span></td><td class="td-mono">assets/www/main.js</td><td class="td-match">var GH_TOKEN = &quot;ghp_d26fEeVVhDIq2AnHTmt9OBGhnuKoneNo41eo&quot;;</td></tr>
+<tr class="frow" data-sev="medium"><td><span class="sev sev-medium">MEDIUM</span></td><td class="td-mono">assets/www/main.js</td><td class="td-match">var SLACK_WEBHOOK_TOKEN = &quot;xoxb-IZM1JRcore-ogrNwwmq6O-LkTkx9NIQ0Wobtqn62tOy4Cq&quot;;</td></tr>
+</tbody></table></div>
+</details>
+<details class="group" id="g2"><summary><span class="gtoggle"></span><span class="group-title">2. Known token formats</span> <span class="badge">12</span></summary>
+<div class="table-wrap"><table><thead><tr><th>Severity</th><th>Category</th><th>Origin file</th><th>Match</th><th>Risk</th></tr></thead><tbody>
+<tr class="frow row-hot" data-sev="critical"><td><span class="sev sev-critical">CRITICAL</span></td><td>Possible real private key</td><td class="td-mono">res/raw/key_real.pem</td><td class="td-match">-----BEGIN RSA PRIVATE KEY-----</td><td class="td-match">WARNING: long base64 body after marker - may be a real key, extract and validate with openssl</td></tr>
+<tr class="frow row-hot" data-sev="critical"><td><span class="sev sev-critical">CRITICAL</span></td><td>GitHub token</td><td class="td-mono">assets/www/main.js</td><td class="td-match">var GH_TOKEN = &quot;ghp_d26fEeVVhDIq2AnHTmt9OBGhnuKoneNo41eo&quot;;</td><td class="td-match">A GitHub token can grant read/write access to private repositories, CI secrets, and package registries depending on its scopes; treat as compromised and revoke if confirmed.</td></tr>
+<tr class="frow row-hot" data-sev="critical"><td><span class="sev sev-critical">CRITICAL</span></td><td>Stripe live secret key</td><td class="td-mono">assets/www/main.js</td><td class="td-match">var STRIPE_LIVE = &quot;sk_live_pIqK3yn9FfcgMXAdx9G81aSQHq&quot;;</td><td class="td-match">A live Stripe secret key grants full account access (charges, refunds, payouts, customer data) to whoever holds it; rotate immediately if confirmed.</td></tr>
+<tr class="frow row-hot" data-sev="high"><td><span class="sev sev-high">HIGH</span></td><td>AWS access key ID</td><td class="td-mono">assets/www/main.js</td><td class="td-match">var AWS_ACCESS_KEY_ID = &quot;AKIAIOSFODNN7EXAMPLE&quot;;</td><td class="td-match">An AWS access key can grant access to cloud resources (scope depends on the attached IAM policy) once paired with its secret key; confirm whether it&#x27;s active and what it&#x27;s scoped to.</td></tr>
+<tr class="frow row-hot" data-sev="high"><td><span class="sev sev-high">HIGH</span></td><td>Google API key</td><td class="td-mono">assets/www/main.js</td><td class="td-match">var MAPS_KEY = &quot;AIzaNbrnTP3fAbnFbmOHnKYaXRvj7uff0LYTH8x&quot;; // hardcoded Maps SDK init, NOT from google-services.json</td><td class="td-match">A Google/Firebase API key used outside a standard platform config file may not have the usual bundle ID/package restrictions configured; confirm in Google Cloud Console whether it&#x27;s restricted, since an unrestricted key can be abused for billing/quota abuse.</td></tr>
+<tr class="frow row-hot" data-sev="high"><td><span class="sev sev-high">HIGH</span></td><td>Slack token</td><td class="td-mono">assets/www/main.js</td><td class="td-match">var SLACK_WEBHOOK_TOKEN = &quot;xoxb-IZM1JRcore-ogrNwwmq6O-LkTkx9NIQ0Wobtqn62tOy4Cq&quot;;</td><td class="td-match">A Slack token can read or post messages, or access workspace data, depending on its scopes; treat as compromised and revoke if confirmed.</td></tr>
+<tr class="frow row-hot" data-sev="high"><td><span class="sev sev-high">HIGH</span></td><td>JWT carrying a secret-like claim</td><td class="td-mono">assets/www/main.js</td><td class="td-match">var sessionJWT = &quot;eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJkZW1vLXVzZXItMDAwMSIsImFwaV9rZXkiOiJlbWJlZGRlZC1kZW1vLW1hcmtlciIsImlhdCI6MTcwMDAwMDAwMH0.FAKESIGNATUREpart2demo&quot;;</td><td class="td-match">JWT alg=HS256, claims: api_key,iat,sub, payload: {&quot;sub&quot;:&quot;demo-user-0001&quot;,&quot;api_key&quot;:&quot;embedded-demo-marker&quot;,&quot;iat&quot;:1700000000}</td></tr>
+<tr class="frow" data-sev="medium"><td><span class="sev sev-medium">MEDIUM</span></td><td>Private key marker (inconclusive)</td><td class="td-mono">res/raw/key_inconclusive.txt</td><td class="td-match">-----BEGIN EC PRIVATE KEY-----</td><td class="td-match">inconclusive, check manually: [res/raw/key_inconclusive.txt]</td></tr>
+<tr class="frow" data-sev="medium"><td><span class="sev sev-medium">MEDIUM</span></td><td>Stripe test key</td><td class="td-mono">assets/www/main.js</td><td class="td-match">var STRIPE_TEST = &quot;sk_test_NgAC72qFl41sNLjVHWGaub52Zt&quot;;</td><td class="td-match">A Stripe TEST key has no direct financial impact on its own, but its presence often means the matching live key exists somewhere else in the same codebase/CI.</td></tr>
+<tr class="frow" data-sev="low"><td><span class="sev sev-low">LOW</span></td><td>Google API key</td><td class="td-mono">assets/google-services.json</td><td class="td-match">          &quot;current_key&quot;: &quot;AIzaNbrnTP3fAbnFbmOHnKYaXRvj7uff0LYTH8x&quot;</td><td class="td-match">Firebase/Google client config key - not a secret by design (restricted by bundle ID/package name + API restrictions in Google Cloud Console, not by secrecy); confirm the restrictions are actually configured rather than treating this as a leaked credential</td></tr>
+<tr class="frow" data-sev="low"><td><span class="sev sev-low">LOW</span></td><td>Private key marker (TLS library constant)</td><td class="td-mono">res/raw/key_mbedtls.txt</td><td class="td-match">-----BEGIN PRIVATE KEY-----</td><td class="td-match">likely mbedTLS/PolarSSL constant, not a real key - confirm manually</td></tr>
+<tr class="frow" data-sev="low"><td><span class="sev sev-low">LOW</span></td><td>Signed JWS with certificate chain (not a credential)</td><td class="td-mono">assets/www/main.js</td><td class="td-match">var policyJWT = &quot;eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsIng1YyI6WyJNSUlEZW1vRmFrZUNlcnRDaGFpbkJhc2U2NFBsYWNlaG9sZGVyPT0iXX0.eyJpc3MiOiJkZW1vLXBvbGljeS1zZXJ2aWNlIiwidmVyIjoiMS4wIiwicG9sIjoiZGVmYXVsdCJ9.FAKESIGNATUREpart1demo&quot;;</td><td class="td-match">JWT alg=RS256, x5c certificate chain: signed JWS (policy/config), not a credential, claims: iss,pol,ver</td></tr>
+</tbody></table></div>
+</details>
+<details class="group" id="g3"><summary><span class="gtoggle"></span><span class="group-title">3. URLs with embedded credentials (user:pass@host)</span> <span class="badge">1</span></summary>
+<div class="table-wrap"><table><thead><tr><th>Severity</th><th>Origin file</th><th>Match</th></tr></thead><tbody>
+<tr class="frow row-hot" data-sev="high"><td><span class="sev sev-high">HIGH</span></td><td class="td-mono">assets/www/main.js</td><td class="td-match">var loginUrl = &quot;<a href="https://demouser:demoPass1@api.example.com/v1/session" target="_blank" rel="noopener noreferrer">https://demouser:demoPass1@api.example.com/v1/session</a>&quot;;</td></tr>
+</tbody></table></div>
+</details>
+<details class="group" id="g4"><summary><span class="gtoggle"></span><span class="group-title">4. Unique HTTP/HTTPS hosts (full URLs and files in urls_found.txt)</span> <span class="badge">32</span></summary>
+<div class="sec-note">Each URL appears once, with the files that contain it. Links open the live URL: only follow them for targets you are authorized to test.</div>
+<div class="hosts-inner"><input class="host-search" type="text" placeholder="Filter hosts / URLs / files…" oninput="filterHosts(this.value)"/><details class="host"><summary><a href="http://10.0.2.2" target="_blank" rel="noopener noreferrer">http://10.0.2.2</a> <span class="badge">1 URL</span></summary>
+<div class="url"><a href="http://10.0.2.2:3000/" target="_blank" rel="noopener noreferrer">http://10.0.2.2:3000/</a><ul>
+<li>assets/www/main.js</li>
+</ul></div></details>
+<details class="host"><summary><a href="http://192.168.1.50" target="_blank" rel="noopener noreferrer">http://192.168.1.50</a> <span class="badge">1 URL</span></summary>
+<div class="url"><a href="http://192.168.1.50:8080/debug" target="_blank" rel="noopener noreferrer">http://192.168.1.50:8080/debug</a><ul>
+<li>assets/www/main.js</li>
+</ul></div></details>
+<details class="host"><summary><a href="http://qa.example.com" target="_blank" rel="noopener noreferrer">http://qa.example.com</a> <span class="badge">1 URL</span></summary>
+<div class="url"><a href="http://qa.example.com/ping" target="_blank" rel="noopener noreferrer">http://qa.example.com/ping</a><ul>
+<li>assets/www/main.js</li>
+</ul></div></details>
+<details class="host"><summary><a href="http://sandbox.example.com" target="_blank" rel="noopener noreferrer">http://sandbox.example.com</a> <span class="badge">1 URL</span></summary>
+<div class="url"><a href="http://sandbox.example.com/ping" target="_blank" rel="noopener noreferrer">http://sandbox.example.com/ping</a><ul>
+<li>assets/www/main.js</li>
+</ul></div></details>
+<details class="host"><summary><a href="http://staging.example.com" target="_blank" rel="noopener noreferrer">http://staging.example.com</a> <span class="badge">1 URL</span></summary>
+<div class="url"><a href="http://staging.example.com/ping" target="_blank" rel="noopener noreferrer">http://staging.example.com/ping</a><ul>
+<li>assets/www/main.js</li>
+</ul></div></details>
+<details class="host"><summary><a href="http://test.example.com" target="_blank" rel="noopener noreferrer">http://test.example.com</a> <span class="badge">1 URL</span></summary>
+<div class="url"><a href="http://test.example.com/ping" target="_blank" rel="noopener noreferrer">http://test.example.com/ping</a><ul>
+<li>assets/www/main.js</li>
+</ul></div></details>
+<details class="host"><summary><a href="http://uat.example.com" target="_blank" rel="noopener noreferrer">http://uat.example.com</a> <span class="badge">1 URL</span></summary>
+<div class="url"><a href="http://uat.example.com/ping" target="_blank" rel="noopener noreferrer">http://uat.example.com/ping</a><ul>
+<li>assets/www/main.js</li>
+</ul></div></details>
+<details class="host"><summary><a href="http://www.type-together.com" target="_blank" rel="noopener noreferrer">http://www.type-together.com</a> <span class="badge">2 URLs</span></summary>
+<div class="url"><a href="http://www.type-together.com" target="_blank" rel="noopener noreferrer">http://www.type-together.com</a><ul>
+<li>assets/flutter_assets/sdk_urls.txt</li>
+</ul></div>
+<div class="url"><a href="http://www.type-together.com/resources/eula/TT-EULA.pdf" target="_blank" rel="noopener noreferrer">http://www.type-together.com/resources/eula/TT-EULA.pdf</a><ul>
+<li>assets/flutter_assets/sdk_urls.txt</li>
+</ul></div></details>
+<details class="host"><summary><a href="http://www.unicode.org" target="_blank" rel="noopener noreferrer">http://www.unicode.org</a> <span class="badge">1 URL</span></summary>
+<div class="url"><a href="http://www.unicode.org/copyright.html" target="_blank" rel="noopener noreferrer">http://www.unicode.org/copyright.html</a><ul>
+<li>assets/flutter_assets/sdk_urls.txt</li>
+</ul></div></details>
+<details class="host"><summary><a href="https://android.googlesource.com" target="_blank" rel="noopener noreferrer">https://android.googlesource.com</a> <span class="badge">1 URL</span></summary>
+<div class="url"><a href="https://android.googlesource.com/toolchain/llvm-project" target="_blank" rel="noopener noreferrer">https://android.googlesource.com/toolchain/llvm-project</a><ul>
+<li>assets/flutter_assets/sdk_urls.txt</li>
+</ul></div></details>
+<details class="host"><summary><a href="https://api.example.com" target="_blank" rel="noopener noreferrer">https://api.example.com</a> <span class="badge">2 URLs</span></summary>
+<div class="url"><a href="https://api.example.com/v1/login?client=android&amp;lang=en" target="_blank" rel="noopener noreferrer">https://api.example.com/v1/login?client=android&amp;lang=en</a><ul>
+<li>assets/www/main.js</li>
+</ul></div>
+<div class="url"><a href="https://demouser:demoPass1@api.example.com/v1/session" target="_blank" rel="noopener noreferrer">https://demouser:demoPass1@api.example.com/v1/session</a><ul>
+<li>assets/www/main.js</li>
+</ul></div></details>
+<details class="host"><summary><a href="https://api.flutter.dev" target="_blank" rel="noopener noreferrer">https://api.flutter.dev</a> <span class="badge">2 URLs</span></summary>
+<div class="url"><a href="https://api.flutter.dev/flutter/dart-ui/ChannelBuffers-class.html" target="_blank" rel="noopener noreferrer">https://api.flutter.dev/flutter/dart-ui/ChannelBuffers-class.html</a><ul>
+<li>assets/flutter_assets/sdk_urls.txt</li>
+</ul></div>
+<div class="url"><a href="https://api.flutter.dev/flutter/material/Scaffold/of.html" target="_blank" rel="noopener noreferrer">https://api.flutter.dev/flutter/material/Scaffold/of.html</a><ul>
+<li>assets/flutter_assets/sdk_urls.txt</li>
+</ul></div></details>
+<details class="host"><summary><a href="https://api.mixpanel.com" target="_blank" rel="noopener noreferrer">https://api.mixpanel.com</a> <span class="badge">2 URLs</span></summary>
+<div class="url"><a href="https://api.mixpanel.com/engage/" target="_blank" rel="noopener noreferrer">https://api.mixpanel.com/engage/</a><ul>
+<li>assets/flutter_assets/sdk_urls.txt</li>
+</ul></div>
+<div class="url"><a href="https://api.mixpanel.com/track/" target="_blank" rel="noopener noreferrer">https://api.mixpanel.com/track/</a><ul>
+<li>assets/flutter_assets/sdk_urls.txt</li>
+</ul></div></details>
+<details class="host"><summary><a href="https://apps.apple.com" target="_blank" rel="noopener noreferrer">https://apps.apple.com</a> <span class="badge">1 URL</span></summary>
+<div class="url"><a href="https://apps.apple.com/app/" target="_blank" rel="noopener noreferrer">https://apps.apple.com/app/</a><ul>
+<li>assets/flutter_assets/sdk_urls.txt</li>
+</ul></div></details>
+<details class="host"><summary><a href="https://cdn.mxpnl.com" target="_blank" rel="noopener noreferrer">https://cdn.mxpnl.com</a> <span class="badge">1 URL</span></summary>
+<div class="url"><a href="https://cdn.mxpnl.com/libs/mixpanel-2-latest.min.js" target="_blank" rel="noopener noreferrer">https://cdn.mxpnl.com/libs/mixpanel-2-latest.min.js</a><ul>
+<li>assets/flutter_assets/sdk_urls.txt</li>
+</ul></div></details>
+<details class="host"><summary><a href="https://dartbug.com" target="_blank" rel="noopener noreferrer">https://dartbug.com</a> <span class="badge">1 URL</span></summary>
+<div class="url"><a href="https://dartbug.com/52121" target="_blank" rel="noopener noreferrer">https://dartbug.com/52121</a><ul>
+<li>assets/flutter_assets/sdk_urls.txt</li>
+</ul></div></details>
+<details class="host"><summary><a href="https://dev.example-corp.com" target="_blank" rel="noopener noreferrer">https://dev.example-corp.com</a> <span class="badge">1 URL</span></summary>
+<div class="url"><a href="https://dev.example-corp.com/s/iam-service" target="_blank" rel="noopener noreferrer">https://dev.example-corp.com/s/iam-service</a><ul>
+<li>assets/www/main.js</li>
+</ul></div></details>
+<details class="host"><summary><a href="https://developer.android.com" target="_blank" rel="noopener noreferrer">https://developer.android.com</a> <span class="badge">1 URL</span></summary>
+<div class="url"><a href="https://developer.android.com/guide/topics/permissions/overview" target="_blank" rel="noopener noreferrer">https://developer.android.com/guide/topics/permissions/overview</a><ul>
+<li>assets/flutter_assets/sdk_urls.txt</li>
+</ul></div></details>
+<details class="host"><summary><a href="https://developer.mozilla.org" target="_blank" rel="noopener noreferrer">https://developer.mozilla.org</a> <span class="badge">1 URL</span></summary>
+<div class="url"><a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Status" target="_blank" rel="noopener noreferrer">https://developer.mozilla.org/en-US/docs/Web/HTTP/Status</a><ul>
+<li>assets/flutter_assets/sdk_urls.txt</li>
+</ul></div></details>
+<details class="host"><summary><a href="https://docs.flutter.dev" target="_blank" rel="noopener noreferrer">https://docs.flutter.dev</a> <span class="badge">1 URL</span></summary>
+<div class="url"><a href="https://docs.flutter.dev/deployment/android#what-are-the-supported-target-architectures" target="_blank" rel="noopener noreferrer">https://docs.flutter.dev/deployment/android#what-are-the-supported-target-architectures</a><ul>
+<li>assets/flutter_assets/sdk_urls.txt</li>
+</ul></div></details>
+<details class="host"><summary><a href="https://firebase.google.com" target="_blank" rel="noopener noreferrer">https://firebase.google.com</a> <span class="badge">1 URL</span></summary>
+<div class="url"><a href="https://firebase.google.com/docs/flutter/setup" target="_blank" rel="noopener noreferrer">https://firebase.google.com/docs/flutter/setup</a><ul>
+<li>assets/flutter_assets/sdk_urls.txt</li>
+</ul></div></details>
+<details class="host"><summary><a href="https://firebaseinstallations.googleapis.com" target="_blank" rel="noopener noreferrer">https://firebaseinstallations.googleapis.com</a> <span class="badge">1 URL</span></summary>
+<div class="url"><a href="https://firebaseinstallations.googleapis.com/v1/" target="_blank" rel="noopener noreferrer">https://firebaseinstallations.googleapis.com/v1/</a><ul>
+<li>assets/flutter_assets/sdk_urls.txt</li>
+</ul></div></details>
+<details class="host"><summary><a href="https://flutter.dev" target="_blank" rel="noopener noreferrer">https://flutter.dev</a> <span class="badge">1 URL</span></summary>
+<div class="url"><a href="https://flutter.dev/docs/release/breaking-changes/network-policy-ios-android" target="_blank" rel="noopener noreferrer">https://flutter.dev/docs/release/breaking-changes/network-policy-ios-android</a><ul>
+<li>assets/flutter_assets/sdk_urls.txt</li>
+</ul></div></details>
+<details class="host"><summary><a href="https://github.com" target="_blank" rel="noopener noreferrer">https://github.com</a> <span class="badge">2 URLs</span></summary>
+<div class="url"><a href="https://github.com/dart-lang/sdk/blob/master/runtime/docs/compiler/aot/entry_point_pragma.md" target="_blank" rel="noopener noreferrer">https://github.com/dart-lang/sdk/blob/master/runtime/docs/compiler/aot/entry_point_pragma.md</a><ul>
+<li>assets/flutter_assets/sdk_urls.txt</li>
+</ul></div>
+<div class="url"><a href="https://github.com/flutter/flutter/issues" target="_blank" rel="noopener noreferrer">https://github.com/flutter/flutter/issues</a><ul>
+<li>assets/flutter_assets/sdk_urls.txt</li>
+</ul></div></details>
+<details class="host"><summary><a href="https://issuetracker.google.com" target="_blank" rel="noopener noreferrer">https://issuetracker.google.com</a> <span class="badge">1 URL</span></summary>
+<div class="url"><a href="https://issuetracker.google.com/issues/241760537" target="_blank" rel="noopener noreferrer">https://issuetracker.google.com/issues/241760537</a><ul>
+<li>assets/flutter_assets/sdk_urls.txt</li>
+</ul></div></details>
+<details class="host"><summary><a href="https://olympus.example-corp.com" target="_blank" rel="noopener noreferrer">https://olympus.example-corp.com</a> <span class="badge">1 URL</span></summary>
+<div class="url"><a href="https://olympus.example-corp.com" target="_blank" rel="noopener noreferrer">https://olympus.example-corp.com</a><ul>
+<li>assets/flutter_assets/sdk_urls.txt</li>
+</ul></div></details>
+<details class="host"><summary><a href="https://play.google.com" target="_blank" rel="noopener noreferrer">https://play.google.com</a> <span class="badge">1 URL</span></summary>
+<div class="url"><a href="https://play.google.com/store/apps/details?id=com.example.demoapp" target="_blank" rel="noopener noreferrer">https://play.google.com/store/apps/details?id=com.example.demoapp</a><ul>
+<li>assets/flutter_assets/sdk_urls.txt</li>
+</ul></div></details>
+<details class="host"><summary><a href="https://pub.dev" target="_blank" rel="noopener noreferrer">https://pub.dev</a> <span class="badge">1 URL</span></summary>
+<div class="url"><a href="https://pub.dev/packages/in_app_review#testing-read-carefully" target="_blank" rel="noopener noreferrer">https://pub.dev/packages/in_app_review#testing-read-carefully</a><ul>
+<li>assets/flutter_assets/sdk_urls.txt</li>
+</ul></div></details>
+<details class="host"><summary><a href="https://support.example-corp.com" target="_blank" rel="noopener noreferrer">https://support.example-corp.com</a> <span class="badge">1 URL</span></summary>
+<div class="url"><a href="https://support.example-corp.com/hc/en-us/sections/mobile-app" target="_blank" rel="noopener noreferrer">https://support.example-corp.com/hc/en-us/sections/mobile-app</a><ul>
+<li>assets/flutter_assets/sdk_urls.txt</li>
+</ul></div></details>
+<details class="host"><summary><a href="https://www.example-corp.com" target="_blank" rel="noopener noreferrer">https://www.example-corp.com</a> <span class="badge">1 URL</span></summary>
+<div class="url"><a href="https://www.example-corp.com/legal/services-privacy-policy" target="_blank" rel="noopener noreferrer">https://www.example-corp.com/legal/services-privacy-policy</a><ul>
+<li>assets/flutter_assets/sdk_urls.txt</li>
+</ul></div></details>
+<details class="host"><summary><a href="https://www.slf4j.org" target="_blank" rel="noopener noreferrer">https://www.slf4j.org</a> <span class="badge">1 URL</span></summary>
+<div class="url"><a href="https://www.slf4j.org/codes.html#noProviders" target="_blank" rel="noopener noreferrer">https://www.slf4j.org/codes.html#noProviders</a><ul>
+<li>assets/flutter_assets/sdk_urls.txt</li>
+</ul></div></details>
+<details class="host"><summary><a href="https://youtrack.jetbrains.com" target="_blank" rel="noopener noreferrer">https://youtrack.jetbrains.com</a> <span class="badge">1 URL</span></summary>
+<div class="url"><a href="https://youtrack.jetbrains.com/issue/KT-55980" target="_blank" rel="noopener noreferrer">https://youtrack.jetbrains.com/issue/KT-55980</a><ul>
+<li>assets/flutter_assets/sdk_urls.txt</li>
+</ul></div></details>
+</div></details>
+</div>
+<div class="footer">
+  Generated by find_secrets.py v0.4.3 &nbsp;&middot;&nbsp;
+  <a href="https://www.linkedin.com/in/jordan-bonagura" target="_blank" rel="noopener noreferrer">Jordan Bonagura</a>
+  &nbsp;&middot;&nbsp;
+  <a href="https://www.secureideas.com" target="_blank" rel="noopener noreferrer">Secure Ideas - Professionally Evil</a>
+</div>
+
+<script>
+  let sevFilter = 'all', query = '';
+  function applyFilters() {
+    let visible = 0;
+    document.querySelectorAll('#findings tbody tr.frow').forEach(r => {
+      const okSev = sevFilter === 'all' || r.dataset.sev === sevFilter;
+      const okQ = !query || r.textContent.toLowerCase().includes(query);
+      const show = okSev && okQ;
+      r.classList.toggle('hidden', !show);
+      if (show) visible++;
+    });
+    const nm = document.getElementById('no-match');
+    if (nm) nm.style.display = visible === 0 ? 'block' : 'none';
+  }
+  function setSev(s, btn) {
+    sevFilter = s;
+    document.querySelectorAll('.filter-btn').forEach(b => b.classList.remove('active', 'active-danger'));
+    btn.classList.add(s === 'critical' || s === 'high' ? 'active-danger' : 'active');
+    applyFilters();
+  }
+  function setQuery(v) { query = v.toLowerCase(); applyFilters(); }
+  function filterHosts(v) {
+    v = v.toLowerCase();
+    document.querySelectorAll('details.host').forEach(d => {
+      const hide = !!v && !d.textContent.toLowerCase().includes(v);
+      d.classList.toggle('hidden', hide);
+      if (v && !hide) d.open = true;
+    });
+  }
+  function showTab(name, btn) {
+    document.getElementById('tab-all').classList.toggle('hidden-tab', name !== 'all');
+    document.getElementById('tab-group').classList.toggle('hidden-tab', name !== 'group');
+    document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+  }
+</script>
+</body>
+</html>
