@@ -41,7 +41,7 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-SCRIPT_VERSION = "0.4.6"
+SCRIPT_VERSION = "0.4.7"
 
 AUTHOR = "Jordan Bonagura"
 ORG = "Secure Ideas - Professionally Evil"
@@ -169,8 +169,21 @@ MBEDTLS_NOISE = (
 
 URL_NOISE = (
     r"https?://(schemas\.android\.com|schemas\.xmlsoap\.org|www\.w3\.org|"
-    r"www\.apache\.org/licenses|xmlpull\.org|ns\.adobe\.com|java\.sun\.com|"
-    r"www\.apple\.com/DTDs|apache\.org/xml|xml\.org/sax)"
+    r"www\.apache\.org/licenses|xmlpull\.org|java\.sun\.com|"
+    r"www\.apple\.com/DTDs|apache\.org/xml|xml\.org/sax|"
+    # Standard XMP/IPTC/Dublin-Core metadata namespace-declaration URLs that
+    # image-editing and font-embedding tools write as fixed boilerplate into
+    # every JPEG/TTF they produce (observed in a real scan: Dublin Core,
+    # IPTC Core/Ext schemas, the PLUS licensing namespace, and Extensis
+    # FontSense font-tracking metadata, alongside the Adobe XMP namespace
+    # already filtered below). These are schema constants baked in by the
+    # authoring tool, not endpoints the app itself talks to - they show up
+    # in virtually any app that bundles a JPEG or custom font and add no
+    # signal. ns\.a[bd]obe\.com also covers a well-known real-world typo
+    # ("ns.abobe.com") that a certain XMP writer has shipped for years -
+    # still the same fixed namespace string, not an app-specific host.
+    r"purl\.org/dc/elements|iptc\.org/std/Iptc4xmp|ns\.useplus\.org|"
+    r"ns\.a[bd]obe\.com|www\.extensis\.com/meta/FontSense)"
 )
 
 PLACEHOLDER = r"[=:>]\s*[\"']?(@string/|@\{|%[sd@]|\$\{|\{\{)"
@@ -438,6 +451,18 @@ COLLAPSIBLE_CATS = {
     "Cleartext HTTP endpoint",
     "Internal/private address",
     "Non-production or internal-looking host",
+    # A real scan turned up 6 JWTs that were structurally identical (same
+    # alg, same claim names, same embedded auth URL) and differed only in a
+    # "createTime"-style timestamp claim a few seconds apart - clearly one
+    # token-issuing flow observed repeatedly during a session/build, not 6
+    # distinct findings. Collapsing "JWT" the same way as the URL/host
+    # categories above merges same-severity JWTs into one row (still showing
+    # every individual decoded claims/payload line, just stacked in one
+    # cell instead of N separate rows) without losing any detail. Only the
+    # plain "JWT" category collapses - "JWT (expired)" and "JWT carrying a
+    # secret-like claim" are distinct, more actionable categories and stay
+    # as their own rows.
+    "JWT",
 }
 
 
