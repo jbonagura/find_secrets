@@ -41,7 +41,7 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-SCRIPT_VERSION = "0.4.7"
+SCRIPT_VERSION = "0.4.11"
 
 AUTHOR = "Jordan Bonagura"
 ORG = "Secure Ideas - Professionally Evil"
@@ -97,7 +97,8 @@ OPTIONS
               (e.g. -x 'VendorSDK|Frameworks/Realm')
   -a          Disable noise filters (scan third-party libs/SDKs too)
   -V          Attempt live validation of found credentials (GitHub, Slack,
-              Stripe, Google API key, AWS access key) without asking first.
+              Stripe, Google API key, AWS access key, Twilio, SendGrid,
+              Mailgun, Mapbox) without asking first.
               Makes real network calls to the issuing service using the
               exact credential found - only use on in-scope, authorized
               engagements. With neither -V nor --no-validate, and a
@@ -344,9 +345,21 @@ TOKEN_PATTERNS = [
     r"github_pat_[0-9a-zA-Z_]{22,}",
     r"xox[baprs]-[0-9a-zA-Z-]{10,}",
     r"eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}",
+    r"AC[a-f0-9]{32}",  # Twilio Account SID
+    r"SG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}",  # SendGrid API key
+    r"key-[a-f0-9]{32}",  # Mailgun API key (classic format; newer-format
+    # Mailgun keys look like a generic hex/hyphen blob with no fixed prefix
+    # and aren't covered here)
+    r"(?:sk|pk)\.eyJ1[A-Za-z0-9._-]{60,}",  # Mapbox secret/public token - not
+    # a true JWT (only two dot-separated segments, no signature algorithm
+    # header), but its base64 payload reliably starts 'eyJ1' because it
+    # always begins {"u":... (username claim)
 ]
 JWT_TOKEN_RE = re.compile(r"eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}(\.[A-Za-z0-9_-]*)?")
-DUP_RE = re.compile(r"(AKIA|ASIA)[0-9A-Z]|AIza|sk_live_|sk_test_|ghp_|github_pat_|xox[baprs]-|eyJ")
+DUP_RE = re.compile(
+    r"(AKIA|ASIA)[0-9A-Z]|AIza|sk_live_|sk_test_|ghp_|github_pat_|xox[baprs]-|eyJ|"
+    r"AC[a-f0-9]{32}|SG\.[A-Za-z0-9_-]{22}\.|key-[a-f0-9]{32}|(?:sk|pk)\.eyJ1"
+)
 PRIVATE_KEY_RE = re.compile(r"BEGIN (RSA |EC |DSA )?PRIVATE KEY-----")
 CREDS_IN_URL_RE = re.compile(r"https?://[^:/\s]+:[^@/\s]+@")
 # Minified JS bundles (React Native's main.jsbundle, Hermes bytecode, Flutter
@@ -535,7 +548,7 @@ def _bound_huge_candidate(s: str, pat: "re.Pattern") -> str:
     )
 
 
-def annotate_jwt(line: str, now: int) -> str:
+def annotate_jwt(line: str, now: int, fp_store: dict = None) -> str:
     m = JWT_TOKEN_RE.search(line)
     if not m:
         return line
@@ -578,6 +591,12 @@ def annotate_jwt(line: str, now: int) -> str:
         fp = hashlib.sha256(tok.encode("utf-8", "replace")).hexdigest()[:8]
         short = f"{tok[:60]}...[{len(tok)} chars, sha256:{fp}]"
         line = line.replace(tok, short, 1)
+        if fp_store is not None:
+            # Keeps the real token reachable (by this same fingerprint
+            # already shown to the user) for later live-validation/JWKS
+            # signature checks - the truncated preview above is for display
+            # only and is not itself enough to verify a signature.
+            fp_store[fp] = tok
 
     return f"{line}  <-- [{note}]"
 
@@ -901,6 +920,13 @@ class Scanner:
         self.invalid_count = 0
         self._build_findings_done = False
         self.validity = {}  # {(cat, match): "live"/"revoked/invalid"/...}, filled by -V
+        # A JWT over 300 chars gets its full token replaced in the displayed
+        # match line by a short "tok[:60]...[N chars, sha256:FP]" preview (see
+        # annotate_jwt()) so the report stays readable - but live validation
+        # needs the actual full token to check its signature. This keeps the
+        # real token available by its own fingerprint for exactly that later
+        # step, without ever displaying it.
+        self.jwt_full_by_fp = {}  # {sha256_fp_8hex: full_token}
 
     # -- extraction -----------------------------------------------------
 
@@ -1050,7 +1076,7 @@ class Scanner:
         for origin, s in self.allstr:
             if _compiled["token_any"].search(s) and not _compiled["noise"].search(s):
                 s = _bound_huge_candidate(s, _compiled["token_any"])
-                annotated = annotate_jwt(s, now)
+                annotated = annotate_jwt(s, now, self.jwt_full_by_fp)
                 line = f"[{origin}] {annotated}"
                 if line not in seen:
                     seen.add(line)
@@ -1194,6 +1220,20 @@ class Scanner:
                 return "high", "Slack token", False
             if "sk_test_" in m:
                 return "medium", "Stripe test key", False
+            if re.search(r"SG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}", m):
+                return "critical", "SendGrid API key", False
+            if re.search(r"key-[a-f0-9]{32}", m):
+                return "critical", "Mailgun API key", False
+            if re.search(r"sk\.eyJ1[A-Za-z0-9._-]{60,}", m):
+                return "high", "Mapbox secret token", False
+            if re.search(r"pk\.eyJ1[A-Za-z0-9._-]{60,}", m):
+                # Public tokens are meant to ship inside client apps (same
+                # design as a Firebase/Google client config key above) - not a
+                # leak by itself, but still worth a live check since a scoped-
+                # down or revoked one is a sign of misconfiguration either way.
+                return "low", "Mapbox public token", False
+            if re.search(r"AC[a-f0-9]{32}", m):
+                return "high", "Twilio Account SID", False
             if "eyJ" in m:
                 cl_m = re.search(r"claims: ([A-Za-z0-9_:./,-]+)", m)
                 cl = f",{cl_m.group(1)}," if cl_m else ""
@@ -1329,7 +1369,8 @@ class Scanner:
 # ---------------------------------------------------------------------------
 #
 # For a credential whose format is well-defined enough to call its issuing
-# service (GitHub, Slack, Stripe, Google, AWS), make ONE minimal, read-only
+# service (GitHub, Slack, Stripe, Google, AWS, Twilio, SendGrid, Mailgun,
+# Mapbox), make ONE minimal, read-only
 # API call per unique credential to tell "still live" apart from "already
 # revoked/rotated" - the single biggest thing that turns a long list of
 # maybe-secrets into a short, prioritized action list on a real engagement.
@@ -1346,6 +1387,19 @@ VALIDATABLE_CATEGORIES = {
     "Stripe test key",
     "Google API key",
     "AWS access key ID",
+    "Twilio Account SID",
+    "SendGrid API key",
+    "Mailgun API key",
+    "Mapbox secret token",
+    "Mapbox public token",
+    # These three go through validate_jwt_group() below, not the generic
+    # single-token extract_secret_value()/provider-call path the others use
+    # - a JWT finding checks its own signature against its issuer's JWKS
+    # rather than calling a fixed provider endpoint, and a collapsed row can
+    # hold several distinct tokens at once (see COLLAPSIBLE_CATS).
+    "JWT",
+    "JWT (expired)",
+    "JWT carrying a secret-like claim",
 }
 
 _VALUE_EXTRACT_RE = {
@@ -1355,6 +1409,11 @@ _VALUE_EXTRACT_RE = {
     "Stripe test key": re.compile(r"(sk_test_[A-Za-z0-9]+)"),
     "Google API key": re.compile(r"(AIza[0-9A-Za-z_\-]{35})"),
     "AWS access key ID": re.compile(r"((?:AKIA|ASIA)[0-9A-Z]{16})"),
+    "Twilio Account SID": re.compile(r"(AC[a-f0-9]{32})"),
+    "SendGrid API key": re.compile(r"(SG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43})"),
+    "Mailgun API key": re.compile(r"(key-[a-f0-9]{32})"),
+    "Mapbox secret token": re.compile(r"(sk\.eyJ1[A-Za-z0-9._-]{60,})"),
+    "Mapbox public token": re.compile(r"(pk\.eyJ1[A-Za-z0-9._-]{60,})"),
 }
 
 _AWS_SECRET_CANDIDATE_RE = re.compile(r"[A-Za-z0-9/+=]{40}")
@@ -1393,44 +1452,86 @@ def find_aws_secret_near(scanner, access_key: str, origin: str, window: int = 40
     return None
 
 
-def _http_check(url: str, headers=None, timeout=6):
-    """Minimal stdlib GET. Returns (status_code_or_None, body_bytes_or_None);
-    None status means the request itself failed (DNS, TLS, timeout, no
-    egress from a locked-down tester box, proxy block, etc.)."""
+_TWILIO_AUTHTOKEN_CANDIDATE_RE = re.compile(r"[a-f0-9]{32}")
+_TWILIO_AUTHTOKEN_HINT_RE = re.compile(r"auth[_-]?token", re.IGNORECASE)
+
+
+def find_twilio_auth_token_near(scanner, account_sid: str, origin: str, window: int = 40):
+    """Same problem/approach as find_aws_secret_near() above: Twilio
+    validation needs BOTH the Account SID and its paired Auth Token, but only
+    the SID has a fixed, matchable shape (AC + 32 lowercase hex chars) - the
+    Auth Token is just a bare 32-char lowercase hex string, indistinguishable
+    on its own from dozens of other hashes/IDs in a binary. Best-effort fix:
+    look a few dozen strings either side of the SID, in the same origin
+    file, for a candidate that both has the right shape AND sits near the
+    word "auth_token"/"authtoken" (as in `TWILIO_AUTH_TOKEN = "..."`)."""
+    idxs = [i for i, (o, s) in enumerate(scanner.allstr) if o == origin and account_sid in s]
+    for i in idxs:
+        lo, hi = max(0, i - window), min(len(scanner.allstr), i + window)
+        for j in range(lo, hi):
+            o2, s2 = scanner.allstr[j]
+            if o2 != origin or account_sid in s2:
+                continue
+            if _TWILIO_AUTHTOKEN_HINT_RE.search(s2):
+                m = _TWILIO_AUTHTOKEN_CANDIDATE_RE.search(s2)
+                if m:
+                    return m.group(0)
+    return None
+
+
+def _http_check(url: str, headers=None, timeout=6, max_bytes=2000):
+    """Minimal stdlib GET. Returns (status_code_or_None, body_bytes_or_None,
+    response_headers_or_None); None status means the request itself failed
+    (DNS, TLS, timeout, no egress from a locked-down tester box, proxy
+    block, etc.). response_headers is an email.message.Message (what
+    http.client/urllib already give us) so callers can do a plain
+    .get("Some-Header") on it - case-insensitively, as HTTP headers require.
+    max_bytes defaults to a small cap that's plenty for the other providers'
+    tiny JSON responses, but a JWKS document with several rotation keys
+    (each RSA "n" alone is ~340 base64 chars) can run well past that -
+    callers that expect a bigger body (discover_jwks_uri/fetch_jwks_keys)
+    raise it."""
     req = urllib.request.Request(url, headers=headers or {}, method="GET")
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return resp.status, resp.read(2000)
+            return resp.status, resp.read(max_bytes), resp.headers
     except urllib.error.HTTPError as e:
         try:
-            body = e.read(2000)
+            body = e.read(max_bytes)
         except Exception:  # pylint: disable=broad-exception-caught
             # Reading an HTTPError's body is best-effort only; a handful of
             # providers return a non-seekable or already-closed stream here.
             body = None
-        return e.code, body
+        return e.code, body, e.headers
     except Exception:  # pylint: disable=broad-exception-caught
         # Any failure here just means "couldn't check" - never "the
         # credential is invalid" - so report it as such, don't crash.
-        return None, None
+        return None, None, None
 
 
 def validate_github_token(token: str) -> str:
-    status, _body = _http_check(
+    status, _body, resp_headers = _http_check(
         "https://api.github.com/user",
         headers={"Authorization": f"token {token}", "User-Agent": "find_secrets"},
     )
     if status is None:
         return "unknown (network error)"
     if status == 200:
-        return "live"
+        # Classic PATs return their granted scopes in this response header
+        # (comma-separated, e.g. "repo, read:org"); fine-grained PATs and
+        # GitHub Apps don't set it at all, which isn't an error - it just
+        # means this header-based scope model doesn't apply to that token.
+        scopes = resp_headers.get("X-OAuth-Scopes") if resp_headers else None
+        if scopes:
+            return f"live (scopes: {scopes})"
+        return "live (no scopes header - fine-grained PAT or GitHub App token)"
     if status == 401:
         return "revoked/invalid"
     return f"unknown (HTTP {status})"
 
 
 def validate_slack_token(token: str) -> str:
-    status, body = _http_check(
+    status, body, _headers = _http_check(
         "https://slack.com/api/auth.test",
         headers={"Authorization": f"Bearer {token}"},
     )
@@ -1445,7 +1546,7 @@ def validate_slack_token(token: str) -> str:
 
 def validate_stripe_key(token: str) -> str:
     basic = base64.b64encode(f"{token}:".encode("utf-8")).decode("ascii")
-    status, _body = _http_check(
+    status, _body, _headers = _http_check(
         "https://api.stripe.com/v1/balance",
         headers={"Authorization": f"Basic {basic}"},
     )
@@ -1464,7 +1565,7 @@ def validate_google_key(key: str) -> str:
     # one exception is a key explicitly API-restricted away from it, which
     # reads as "revoked/invalid" here even though it may still work for
     # whatever API it actually is restricted to.
-    status, _body = _http_check(
+    status, _body, _headers = _http_check(
         f"https://www.googleapis.com/discovery/v1/apis/discovery/v1/rest?key={key}"
     )
     if status is None:
@@ -1514,7 +1615,7 @@ def validate_aws_keypair(access_key: str, secret_key: str) -> str:
         f"AWS4-HMAC-SHA256 Credential={access_key}/{credential_scope}, "
         f"SignedHeaders={signed_headers}, Signature={signature}"
     )
-    status, _body = _http_check(
+    status, _body, _headers = _http_check(
         f"https://{host}/?{canonical_querystring}",
         headers={"x-amz-date": amz_date, "Authorization": auth_header},
     )
@@ -1527,6 +1628,258 @@ def validate_aws_keypair(access_key: str, secret_key: str) -> str:
     return f"unknown (HTTP {status})"
 
 
+def validate_twilio_credentials(account_sid: str, auth_token: str) -> str:
+    basic = base64.b64encode(f"{account_sid}:{auth_token}".encode("utf-8")).decode("ascii")
+    status, _body, _headers = _http_check(
+        f"https://api.twilio.com/2010-04-01/Accounts/{account_sid}.json",
+        headers={"Authorization": f"Basic {basic}"},
+    )
+    if status is None:
+        return "unknown (network error)"
+    if status == 200:
+        return "live"
+    if status in (401, 403):
+        return "revoked/invalid"
+    return f"unknown (HTTP {status})"
+
+
+def validate_sendgrid_key(key: str) -> str:
+    status, body, _headers = _http_check(
+        "https://api.sendgrid.com/v3/scopes",
+        headers={"Authorization": f"Bearer {key}"},
+    )
+    if status is None:
+        return "unknown (network error)"
+    if status == 200:
+        # A successful call to /v3/scopes returns the exact permission scopes
+        # this key was granted - same "surface what the credential can
+        # actually do" value as the GitHub X-OAuth-Scopes header above.
+        scopes = None
+        if body:
+            try:
+                scopes = json.loads(body.decode("utf-8", "replace")).get("scopes")
+            except Exception:  # pylint: disable=broad-exception-caught
+                scopes = None
+        if scopes:
+            preview = ", ".join(scopes[:6]) + (", ..." if len(scopes) > 6 else "")
+            return f"live (scopes: {preview})"
+        return "live"
+    if status in (401, 403):
+        return "revoked/invalid"
+    return f"unknown (HTTP {status})"
+
+
+def validate_mailgun_key(key: str) -> str:
+    """Only checks the US-region API (api.mailgun.net) - an EU-region-only
+    Mailgun key will come back as "revoked/invalid" here even if it's live on
+    api.eu.mailgun.net, since the key format alone doesn't indicate region."""
+    basic = base64.b64encode(f"api:{key}".encode("utf-8")).decode("ascii")
+    status, _body, _headers = _http_check(
+        "https://api.mailgun.net/v3/domains",
+        headers={"Authorization": f"Basic {basic}"},
+    )
+    if status is None:
+        return "unknown (network error)"
+    if status == 200:
+        return "live"
+    if status in (401, 403):
+        return "revoked/invalid"
+    return f"unknown (HTTP {status})"
+
+
+def validate_mapbox_token(token: str) -> str:
+    status, _body, _headers = _http_check(
+        f"https://api.mapbox.com/styles/v1/mapbox/streets-v11?access_token={token}"
+    )
+    if status is None:
+        return "unknown (network error)"
+    if status == 200:
+        return "live"
+    if status in (401, 403):
+        return "revoked/invalid"
+    return f"unknown (HTTP {status})"
+
+
+def _b64url_decode_bytes(s: str) -> bytes:
+    """Like b64url_decode(), but returns raw bytes instead of a decoded text
+    string - needed for a JWT signature segment and for JWKS n/e values,
+    which are binary, not UTF-8 text."""
+    s = s.replace("-", "+").replace("_", "/")
+    s += "=" * (-len(s) % 4)
+    return base64.b64decode(s, validate=False)
+
+
+def _b64url_to_int(s: str) -> int:
+    return int.from_bytes(_b64url_decode_bytes(s), "big")
+
+
+# DER-encoded ASN.1 DigestInfo prefix for SHA-256, as used by PKCS#1 v1.5
+# signatures (RFC 8017 section 9.2) - a fixed constant, not something that
+# depends on the key or message.
+_SHA256_DIGESTINFO_PREFIX = bytes.fromhex("3031300d060960864801650304020105000420")
+
+
+def _rsa_pkcs1_sha256_verify(signing_input: bytes, signature: bytes, n: int, e: int) -> bool:
+    """From-scratch RSASSA-PKCS1-v1_5 signature verification (stdlib hashlib/
+    hmac + plain big-int pow() only - no cryptography/pyjwt package), the
+    same "hand-written instead of a dependency" approach already used for
+    AWS SigV4 in validate_aws_keypair(). Verifying (unlike signing) needs no
+    private-key math: decrypt the signature with the PUBLIC exponent/modulus
+    via modular exponentiation, then check the resulting EMSA-PKCS1-v1_5
+    padding and DigestInfo frame against a fresh SHA-256 of the actual
+    signing input."""
+    k = (n.bit_length() + 7) // 8
+    if len(signature) != k:
+        return False
+    sig_int = int.from_bytes(signature, "big")
+    if sig_int >= n:
+        return False
+    em = pow(sig_int, e, n).to_bytes(k, "big")
+    if len(em) < 3 or em[0:2] != b"\x00\x01":
+        return False
+    sep = em.find(b"\x00", 2)
+    if sep < 0 or any(b != 0xFF for b in em[2:sep]):
+        return False
+    digest_info = em[sep + 1:]
+    if not digest_info.startswith(_SHA256_DIGESTINFO_PREFIX):
+        return False
+    actual_hash = digest_info[len(_SHA256_DIGESTINFO_PREFIX):]
+    expected_hash = hashlib.sha256(signing_input).digest()
+    return hmac.compare_digest(actual_hash, expected_hash)
+
+
+# Firebase/GCIP ID tokens use a fixed, well-known JWKS URL rather than
+# standard OIDC discovery for their issuer - this is the one documented,
+# Google-published exception worth hardcoding; every other issuer below goes
+# through the generic OIDC discovery document.
+_FIREBASE_ISS_PREFIX = "https://securetoken.google.com/"
+_FIREBASE_JWKS_URL = (
+    "https://www.googleapis.com/service_accounts/v1/jwk/"
+    "securetoken@system.gserviceaccount.com"
+)
+
+
+def discover_jwks_uri(iss: str, timeout: float = 6):
+    """Best-effort: find the JWKS endpoint for a JWT's issuer. Covers the
+    standard OIDC discovery document (what Auth0 and AWS Cognito user pools
+    both publish at '<issuer>/.well-known/openid-configuration') plus
+    Firebase's one documented fixed-URL exception above. Returns None (never
+    raises) for any issuer this can't resolve - an unrecognized/unreachable
+    issuer is simply reported as "unknown", not an error."""
+    if iss.startswith(_FIREBASE_ISS_PREFIX):
+        return _FIREBASE_JWKS_URL
+    status, body, _headers = _http_check(
+        f"{iss.rstrip('/')}/.well-known/openid-configuration", timeout=timeout, max_bytes=20000
+    )
+    if status != 200 or not body:
+        return None
+    try:
+        return json.loads(body.decode("utf-8", "replace")).get("jwks_uri")
+    except Exception:  # pylint: disable=broad-exception-caught
+        # A malformed/non-JSON discovery document just means "can't resolve
+        # this issuer's JWKS", same as a network failure - not a crash.
+        return None
+
+
+def fetch_jwks_keys(jwks_uri: str, timeout: float = 6):
+    status, body, _headers = _http_check(jwks_uri, timeout=timeout, max_bytes=65536)
+    if status != 200 or not body:
+        return None
+    try:
+        return json.loads(body.decode("utf-8", "replace")).get("keys") or []
+    except Exception:  # pylint: disable=broad-exception-caught
+        return None
+
+
+def validate_jwt_token(token: str) -> str:
+    """Checks one JWT's signature against its issuer's own published JWKS -
+    the difference between "well-formed JWT" (already shown via the decoded
+    claims/payload note) and "currently signed by a real, reachable issuer".
+    RS256 only for now (the overwhelming majority of real-world OIDC/mobile-
+    SDK issuers, and the only alg seen in real scans so far); any other alg
+    is reported as unknown rather than silently skipped."""
+    parts = token.split(".")
+    if len(parts) != 3:
+        return "unknown (not a 3-part JWT)"
+    hdr_raw, pld_raw, sig_raw = parts
+    try:
+        hdr = json.loads(b64url_decode(hdr_raw))
+        pld = json.loads(b64url_decode(pld_raw))
+    except Exception:  # pylint: disable=broad-exception-caught
+        return "unknown (could not decode header/payload)"
+    alg = hdr.get("alg")
+    if alg != "RS256":
+        return f"unknown (alg={alg or '?'} signature check not supported yet)"
+    iss = pld.get("iss")
+    if not isinstance(iss, str) or not iss.startswith(("http://", "https://")):
+        return "unknown (no recognizable issuer claim)"
+    jwks_uri = discover_jwks_uri(iss)
+    if not jwks_uri:
+        return "unknown (issuer has no discoverable JWKS)"
+    keys = fetch_jwks_keys(jwks_uri)
+    if not keys:
+        return "unknown (could not fetch issuer JWKS)"
+    kid = hdr.get("kid")
+    candidates = [k for k in keys if k.get("kty") == "RSA" and (not kid or k.get("kid") == kid)]
+    if not candidates:
+        candidates = [k for k in keys if k.get("kty") == "RSA"]
+    if not candidates:
+        return "unknown (no RSA key in issuer JWKS)"
+    try:
+        signature = _b64url_decode_bytes(sig_raw)
+    except Exception:  # pylint: disable=broad-exception-caught
+        return "unknown (malformed signature segment)"
+    signing_input = f"{hdr_raw}.{pld_raw}".encode("ascii")
+    for k in candidates:
+        try:
+            n, e = _b64url_to_int(k["n"]), _b64url_to_int(k["e"])
+        except Exception:  # pylint: disable=broad-exception-caught
+            continue
+        if _rsa_pkcs1_sha256_verify(signing_input, signature, n, e):
+            return "live (signature verified against issuer JWKS)"
+    return "revoked/invalid (signature does not match any current issuer key)"
+
+
+def validate_jwt_group(scanner, match_text: str) -> str:
+    """A collapsed "JWT"/"JWT (expired)"/"JWT carrying a secret-like claim"
+    row can represent several distinct tokens joined with UNIT_SEP (see
+    COLLAPSIBLE_CATS) - validate each one individually (recovering the full
+    token from scanner.jwt_full_by_fp when the displayed line only carries a
+    truncated preview+fingerprint) and summarize, rather than silently
+    validating only the first one."""
+    lines = match_text.split(UNIT_SEP) if match_text else [match_text]
+    results = []
+    for line in lines:
+        tok = None
+        # Check for the truncation fingerprint FIRST. A truncated preview
+        # ("<60-char prefix>...[N chars, sha256:FP]") still starts with a
+        # valid-looking "eyJ...eyJ" prefix, and the "..." ellipsis right
+        # after it supplies a literal "." that JWT_TOKEN_RE's optional,
+        # unbounded third-segment group (\.[A-Za-z0-9_-]*)? is happy to
+        # swallow as an empty signature - so the regex below would
+        # "match" on the truncated preview itself (full header + a
+        # chopped-off payload fragment) and never reach this fingerprint
+        # recovery at all, silently failing to decode a token that is
+        # perfectly valid in full. Recovering by fingerprint first avoids
+        # that trap entirely whenever a truncated preview is present.
+        fp_m = re.search(r"sha256:([0-9a-f]{8})", line)
+        if fp_m:
+            tok = scanner.jwt_full_by_fp.get(fp_m.group(1))
+        else:
+            m = JWT_TOKEN_RE.search(line)
+            if m:
+                tok = m.group(0)
+        results.append("unknown (could not recover full token)" if not tok else validate_jwt_token(tok))
+    if len(results) == 1:
+        return results[0]
+    tally = {}
+    for r in results:
+        key = r.split(" (", 1)[0]
+        tally[key] = tally.get(key, 0) + 1
+    summary = ", ".join(f"{count} {key}" for key, count in sorted(tally.items()))
+    return f"{len(results)} JWTs: {summary}"
+
+
 def run_validation(scanner) -> dict:
     """Validates every unique credential in a validatable category and
     returns a {(category, match_text): result} lookup consumed by the HTML/
@@ -1536,6 +1889,9 @@ def run_validation(scanner) -> dict:
     validity = {}
     for _rank, _sev, cat, origins, match in scanner.findings:
         if cat not in VALIDATABLE_CATEGORIES:
+            continue
+        if cat in ("JWT", "JWT (expired)", "JWT carrying a secret-like claim"):
+            validity[(cat, match)] = validate_jwt_group(scanner, match)
             continue
         token = extract_secret_value(cat, match)
         if not token:
@@ -1556,6 +1912,19 @@ def run_validation(scanner) -> dict:
                 validate_aws_keypair(token, secret) if secret
                 else "unknown (no paired secret key found nearby)"
             )
+        elif cat == "Twilio Account SID":
+            origin = origins.split(UNIT_SEP)[0] if origins else ""
+            auth_token = find_twilio_auth_token_near(scanner, token, origin)
+            validity[(cat, match)] = (
+                validate_twilio_credentials(token, auth_token) if auth_token
+                else "unknown (no paired auth token found nearby)"
+            )
+        elif cat == "SendGrid API key":
+            validity[(cat, match)] = validate_sendgrid_key(token)
+        elif cat == "Mailgun API key":
+            validity[(cat, match)] = validate_mailgun_key(token)
+        elif cat in ("Mapbox secret token", "Mapbox public token"):
+            validity[(cat, match)] = validate_mapbox_token(token)
     return validity
 
 
@@ -1567,8 +1936,8 @@ VALIDATION_WARNING = """
  validation: {cats}.
 
  Validating means making real authenticated API calls to the issuing
- service (GitHub, Slack, Stripe, Google and/or AWS) using these exact
- credentials. This can:
+ service (GitHub, Slack, Stripe, Google, AWS, Twilio, SendGrid, Mailgun
+ and/or Mapbox) using these exact credentials. This can:
    - count against that account's own rate limits/quotas
    - appear in the target's own audit/access logs
    - only be done against systems/accounts you are AUTHORIZED to test
